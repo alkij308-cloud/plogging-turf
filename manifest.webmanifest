@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "theme_color": "#0E1F19",
-  "background_color": "#0E1F19",
+  "theme_color": "#0B1612",
+  "background_color": "#0B1612",
   "categories": ["games", "lifestyle", "health"],
   "icons": [
     {
