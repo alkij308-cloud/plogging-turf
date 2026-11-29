@@ -1476,11 +1476,23 @@
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
     if (location.protocol !== 'https:' && location.hostname !== 'localhost') return;
-    window.addEventListener('load', function () {
+
+    const kick = function () {
       navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {
-        /* 미리보기 파일·구형 브라우저 등에서의 등록 실패는 무시 */
+        /* 등록 실패(미리보기 파일·구형 브라우저 등)는 앱 동작에 영향 없음 */
       });
-    });
+    };
+
+    // load를 기다렸다가 붙이되, 이미 load가 지났거나 이벤트를 놓쳤을 때도
+    // 등록이 빠지지 않게 바로 한 번 더 확인한다.
+    if (document.readyState === 'complete') kick();
+    else window.addEventListener('load', kick, { once: true });
+
+    setTimeout(function () {
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg) kick();
+      }).catch(function () { /* 무시 */ });
+    }, 2500);
   }
 
   /* ─────────── 시작 ─────────── */
