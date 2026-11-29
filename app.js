@@ -24,8 +24,24 @@
   const GEO_BLOCK_MSG = '현재 위치를 확인해야 땅을 차지할 수 있어요 (GPS 권한을 허용해 주세요)';
   const NICK_KEY = 'jubgging.turf.nick.v1';
   const DATA_KEY = 'jubgging.turf.data.v1';
-  const MY_COLOR = '#12B886';
-  const OTHER_COLORS = ['#FF5A3C', '#F08C00', '#7950F2', '#E64980', '#D9480F', '#4263EB', '#A61E4D', '#845EF7'];
+  const MAP_KEY = 'jubgging.turf.basemap.v1'; // 지도 밝기 선택 저장
+  const MY_COLOR = '#1FE8A6';                // 내 땅: 네온 민트
+  const OTHER_COLORS = ['#FF7A54', '#FFC24B', '#AD8BFF', '#FF6FAA', '#FF9A5C', '#5C93FF', '#FF6FB5', '#B79BFF'];
+  // 다크 네온(기본) / 밝은 지도. 외부 타일은 서비스 워커가 가로채지 않고 네트워크로 보낸다.
+  const BASE_MAPS = {
+    dark: {
+      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      subdomains: 'abcd',
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+    },
+    light: {
+      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+      subdomains: 'abcd',
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+    }
+  };
   const SAMPLE_PHOTO = 'assets/sample-photo.jpg';
   const NICK_POOL = ['쓰레기수거왕', '줍줍마스터', '초록수집가', '봉투들고출동', '담배꽁초헌터', '골목대장', '플로깅여왕', '쓰담쓰담'];
 
@@ -44,10 +60,11 @@
     pendingPhoto: '',
     myLoc: null,
     myLocAt: 0,
-    tab: 'map'
+    tab: 'map',
+    mapMode: 'dark' // 'dark' | 'light'
   };
 
-  let map, gridLayer, turfLayer, selectLayer, rangeLayer, rangeCircle, meMarker, pollTimer, sb = null;
+  let map, baseLayer, gridLayer, turfLayer, selectLayer, rangeLayer, rangeCircle, meMarker, pollTimer, sb = null;
   let geoPending = null;
   let claimBusy = false;
   let renameBusy = false; // 닉네임 변경으로 서버 기록을 옮기는 중
@@ -127,6 +144,14 @@
     return new Date(t).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
   }
   function isMine(t) { return t && t.owner === state.nick; }
+
+  // '#1FE8A6' → 'rgba(31, 232, 166, .6)' : SVG 발광 필터 색에 쓴다
+  function hexRgba(hex, a) {
+    const h = String(hex).replace('#', '');
+    const full = h.length === 3 ? h.replace(/(.)/g, '$1$1') : h;
+    const n = parseInt(full, 16) || 0;
+    return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + a + ')';
+  }
 
   /* ─────────── 저장소: 로컬 / Supabase ─────────── */
   const Local = {
@@ -332,6 +357,65 @@
   }
 
   /* ─────────── 지도 ─────────── */
+  function savedMapMode() {
+    try {
+      return localStorage.getItem(MAP_KEY) === 'light' ? 'light' : 'dark';
+    } catch (e) { return 'dark'; }
+  }
+
+  function isDarkMap() { return state.mapMode !== 'light'; }
+
+  // 다크 네온 맵 / 밝은 지도 타일 레이어를 만든다. (기본: Carto Dark Matter)
+  function createBaseLayer(mode) {
+    const cfg = BASE_MAPS[mode === 'light' ? 'light' : 'dark'];
+    return L.tileLayer(cfg.url, {
+      subdomains: cfg.subdomains,
+      maxZoom: cfg.maxZoom,
+      attribution: cfg.attribution,
+      crossOrigin: true
+    });
+  }
+
+  // 지도 밝기 버튼의 아이콘·문구를 현재 모드에 맞춘다.
+  function updateMapThemeBtn() {
+    const btn = $('#themeMapBtn');
+    if (!btn) return;
+    const light = !isDarkMap();
+    btn.setAttribute('aria-pressed', light ? 'true' : 'false');
+    btn.setAttribute('aria-label', light ? '지도를 어둡게 보기' : '지도를 밝게 보기');
+    const sun = $('#themeMapSun');
+    const moon = $('#themeMapMoon');
+    const label = $('#themeMapLabel');
+    if (sun) sun.hidden = light;
+    if (moon) moon.hidden = !light;
+    if (label) label.textContent = light ? '어둡게' : '밝게';
+  }
+
+  function applyMapMode(mode, announce) {
+    const next = mode === 'light' ? 'light' : 'dark';
+    state.mapMode = next;
+    try { localStorage.setItem(MAP_KEY, next); } catch (e) { /* 무시 */ }
+    document.body.classList.toggle('map-light', next === 'light');
+    updateMapThemeBtn();
+
+    if (map) {
+      if (baseLayer) map.removeLayer(baseLayer);
+      baseLayer = createBaseLayer(next).addTo(map);
+      if (rangeCircle) {
+        const dark = next !== 'light';
+        rangeCircle.setStyle({
+          color: dark ? '#38F2D0' : '#0E9C76',
+          fillColor: dark ? '#1FE8A6' : '#0E9C76'
+        });
+      }
+      renderTurfs(); // 다크/라이트에 따라 땅 테두리·격자 색이 달라진다
+      renderSelection();
+    }
+    if (announce) {
+      toast(next === 'light' ? '밝은 지도로 바꿨어요' : '다크 네온 지도로 바꿨어요');
+    }
+  }
+
   function initMap() {
     map = L.map('map', {
       center: CFG.DEFAULT_CENTER,
@@ -341,10 +425,10 @@
       tap: true
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap'
-    }).addTo(map);
+    state.mapMode = savedMapMode();
+    baseLayer = createBaseLayer(state.mapMode).addTo(map);
+    document.body.classList.toggle('map-light', !isDarkMap());
+    updateMapThemeBtn();
 
     gridLayer = L.layerGroup().addTo(map);
     turfLayer = L.layerGroup().addTo(map);
@@ -390,14 +474,16 @@
   function drawRange(lat, lng) {
     if (!map || !rangeLayer) return;
     if (!rangeCircle) {
+      const dark = isDarkMap();
       rangeCircle = L.circle([lat, lng], {
         radius: MAX_DIST,
-        color: '#1D7BFF',
+        color: dark ? '#38F2D0' : '#0E9C76',
         weight: 2,
         opacity: 0.9,
-        dashArray: '7 8',
-        fillColor: '#1D7BFF',
-        fillOpacity: 0.06,
+        dashArray: '6 9',
+        lineCap: 'round',
+        fillColor: dark ? '#1FE8A6' : '#0E9C76',
+        fillOpacity: dark ? 0.07 : 0.06,
         interactive: false,
         className: 'range-circle'
       }).addTo(rangeLayer);
@@ -410,14 +496,19 @@
     if (!map) return;
     turfLayer.clearLayers();
     const zoom = map.getZoom();
+    const dark = isDarkMap();
+    // 발광 필터는 SVG path마다 붙는 비용이 있어, 낭은 수일 때만 은은하게 준다
+    const glowOn = dark && state.turfs.size <= 90;
     state.turfs.forEach(function (t) {
       const mine = isMine(t);
+      const fill = colorFor(t.owner);
       const poly = L.polygon(cellFromKey(t.key).ring, {
-        color: 'rgba(255,255,255,.94)',
-        weight: 1.3,
-        fillColor: colorFor(t.owner),
-        fillOpacity: mine ? 0.78 : 0.68,
-        className: 'turf-poly'
+        color: dark ? (mine ? '#8BFFDC' : fill) : 'rgba(255,255,255,.94)',
+        weight: dark ? 1.7 : 1.3,
+        opacity: dark ? 0.95 : 1,
+        fillColor: fill,
+        fillOpacity: dark ? (mine ? 0.58 : 0.46) : (mine ? 0.78 : 0.68),
+        className: 'turf-poly' + (dark ? (mine ? ' is-mine' : ' is-other') : '')
       });
       poly.on('click', function (ev) {
         L.DomEvent.stopPropagation(ev);
@@ -430,6 +521,10 @@
         });
       }
       poly.addTo(turfLayer);
+      if (glowOn) {
+        const el = poly.getElement();
+        if (el) el.style.filter = 'drop-shadow(0 0 3.5px ' + hexRgba(mine ? '#1FE8A6' : fill, 0.62) + ')';
+      }
     });
     renderSelection();
     renderGrid();
@@ -445,6 +540,7 @@
     const iMax = Math.floor(b.getNorth() / GRID);
     const jMin = Math.floor(b.getWest() / GRID);
     const jMax = Math.floor(b.getEast() / GRID);
+    const dark = isDarkMap();
     let drawn = 0;
     for (let i = iMin; i <= iMax && drawn < 120; i++) {
       for (let j = jMin; j <= jMax && drawn < 120; j++) {
@@ -452,9 +548,9 @@
         if (state.turfs.has(key)) continue;
         const c = cellFromKey(key);
         L.rectangle(c.corners, {
-          color: 'rgba(14, 52, 39, .34)',
-          weight: 1.2,
-          dashArray: '4 5',
+          color: dark ? 'rgba(64, 242, 208, .22)' : 'rgba(14, 52, 39, .30)',
+          weight: dark ? 1 : 1.2,
+          dashArray: dark ? '3 7' : '4 5',
           fill: false,
           interactive: false
         }).addTo(gridLayer);
@@ -467,12 +563,13 @@
     if (!selectLayer) return;
     selectLayer.clearLayers();
     if (!state.selectedKey) return;
+    const dark = isDarkMap();
     L.rectangle(cellFromKey(state.selectedKey).corners, {
-      color: '#0B3A2C',
+      color: dark ? '#8BFFDC' : '#0B3A2C',
       weight: 2.4,
-      dashArray: '6 6',
-      fillColor: '#0B3A2C',
-      fillOpacity: 0.05,
+      dashArray: '7 6',
+      fillColor: dark ? '#1FE8A6' : '#0B3A2C',
+      fillOpacity: dark ? 0.12 : 0.05,
       interactive: false
     }).addTo(selectLayer);
   }
@@ -975,7 +1072,7 @@
     requestPosition().then(function (loc) {
       btn.classList.remove('is-busy');
       map.flyTo([loc.lat, loc.lng], 17, { duration: .8 });
-      toast('현재 위치로 왔어요 · 파란 점선 원(' + MAX_DIST + 'm) 안에서만 땅을 차지할 수 있어요');
+      toast('현재 위치로 왔어요 · 점선 원(' + MAX_DIST + 'm) 안에서만 땅을 차지할 수 있어요');
     }).catch(function () {
       btn.classList.remove('is-busy');
       map.flyTo(CFG.DEFAULT_CENTER, CFG.DEFAULT_ZOOM, { duration: .7 });
@@ -1354,6 +1451,12 @@
   /* ─────────── 이벤트 연결 ─────────── */
   function bindEvents() {
     $('#locateBtn').addEventListener('click', function () { locate(true); });
+    const themeBtn = $('#themeMapBtn');
+    if (themeBtn) {
+      themeBtn.addEventListener('click', function () {
+        applyMapMode(isDarkMap() ? 'light' : 'dark', true);
+      });
+    }
 
     $$('.tab').forEach(function (btn) {
       btn.addEventListener('click', function () { setTab(btn.getAttribute('data-tab')); });

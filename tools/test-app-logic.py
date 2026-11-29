@@ -143,8 +143,8 @@ globalThis.__testPromise = (async function () {
     T.state.turfs.get('0:0').owner + ' / ' + T.state.turfs.get('0:1').owner);
   check('남의 땅은 그대로', T.state.turfs.get('0:2').owner === '남이름', T.state.turfs.get('0:2').owner);
   check('내 땅으로 인식(isMine)', T.isMine(T.state.turfs.get('0:0')) && T.isMine(T.state.turfs.get('0:1')));
-  check('내 땅은 내 색', T.tone('0:0') === '#12B886', T.tone('0:0'));
-  check('남의 땅은 다른 색', T.tone('0:2') !== '#12B886', T.tone('0:2'));
+  check('내 땅은 내 색', T.tone('0:0') === '#1FE8A6', T.tone('0:0'));
+  check('남의 땅은 다른 색', T.tone('0:2') !== '#1FE8A6', T.tone('0:2'));
   var after = T.myStats();
   check('바꾼 뒤에도 내 땅 2칸', after.tiles === 2, 'tiles=' + after.tiles);
   check('내 기록도 새 이름으로', T.state.claims[0].nick === '새이름' && T.state.claims[2].nick === '새이름');

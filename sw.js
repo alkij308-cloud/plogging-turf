@@ -4,7 +4,7 @@
  * 아래 요청은 fetch에서 아예 가로채지 않고 브라우저가 네트워크로 그대로 보내게 둔다.
  *   - Supabase REST·Realtime·Auth   (supabase.co)
  *   - Google 로그인                  (accounts.google.com 등)
- *   - 지도 타일                      (tile.openstreetmap.org)
+ *   - 지도 타일                      (basemaps.cartocdn.com, tile.openstreetmap.org)
  *   - Leaflet·supabase-js CDN        (unpkg.com, cdn.jsdelivr.net)
  *   - 그 밖의 다른 출처 전부
  *
@@ -12,7 +12,7 @@
  *       POST·PATCH 같은 쓰기는 손대지 않는다.
  */
 
-const CACHE = 'jubgging-shell-v1';
+const CACHE = 'jubgging-shell-v2'; // 다크 HUD·네온 맵 배포: 예전 셸 캐시를 버리고 새 CSS/JS를 받게 한다
 
 /* 설치 시 미리 담아둘 앱 셸 */
 const SHELL = [
@@ -111,7 +111,10 @@ self.addEventListener('fetch', function (event) {
   let url;
   try { url = new URL(req.url); } catch (e) { return; }
 
-  // 다른 출처 — Supabase, Google OAuth, OSM 타일, CDN 등은 가로채지 않는다
+  // 지도 타일은 항상 네트워크로 통과 (다크 Carto · 밝은 Carto/OSM 둘 다)
+  if (/(^|\.)basemaps\.cartocdn\.com$|(^|\.)openstreetmap\.org$/.test(url.hostname)) return;
+
+  // 다른 출처 — Supabase, Google OAuth, CDN 등은 가로채지 않는다
   if (url.origin !== self.location.origin) return;
 
   // 같은 출처라도 API 경로는 통과

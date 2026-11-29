@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#0E1F19">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1612">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -65,6 +65,17 @@
   <span class="lg"><i class="lg-swatch sw-other"></i>다른 땅</span>
   <span class="lg"><i class="lg-swatch sw-empty"></i>빈 땅</span>
 </div>
+
+<!-- 지도 밝기 전환 (다크 네온 맵 ↔ 밝은 지도) -->
+<button class="map-theme-btn" id="themeMapBtn" type="button" aria-label="지도를 밝게 보기" title="지도 밝게/어둡게" aria-pressed="false">
+  <span class="mt-slot mt-sun" id="themeMapSun" aria-hidden="true">
+    <svg class="mt-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </span>
+  <span class="mt-slot mt-moon" id="themeMapMoon" aria-hidden="true" hidden>
+    <svg class="mt-ico" viewBox="0 0 24 24"><path d="M20.4 14.6A8.6 8.6 0 0 1 9.4 3.6 8.7 8.7 0 1 0 20.4 14.6Z" fill="currentColor"/></svg>
+  </span>
+  <span class="mt-txt" id="themeMapLabel">밝게</span>
+</button>
 
 <!-- 안내 토스트 (지도 위) -->
 <div class="hint" id="hint" hidden>지도를 눌러 땅을 골라보세요</div>
