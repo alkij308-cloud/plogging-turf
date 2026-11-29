@@ -50,6 +50,7 @@
   let map, gridLayer, turfLayer, selectLayer, rangeLayer, rangeCircle, meMarker, pollTimer, sb = null;
   let geoPending = null;
   let claimBusy = false;
+  let renameBusy = false; // 닉네임 변경으로 서버 기록을 옮기는 중
 
   /* ─────────── 격자 유틸 ─────────── */
   function keyOf(lat, lng) {
@@ -319,6 +320,7 @@
 
   async function refreshFromRemote() {
     if (!LIVE) return;
+    if (renameBusy) return; // 닉네임 변경 PATCH 중에 예전 이름이 덮어쓰지 않게 한다
     try {
       const rows = await Promise.all([SB.fetchTurfs(), SB.fetchClaims()]);
       state.turfs = new Map(rows[0].map(rowToTurf).map(function (t) { return [t.key, t]; }));
@@ -1107,6 +1109,23 @@
     document.body.style.overflow = '';
   }
 
+  // 로그인 버튼의 기본 모습. OAuth로 떠나는 동안만 'Google 여는 중…'으로 바꿔둔다.
+  const LOGIN_MODAL_HTML = '<span class="g-mark" aria-hidden="true">G</span> Google로 로그인';
+  let signInTimer = null;
+
+  /* OAuth로 떠나기 전 잠가둔 로그인 버튼을 원래 모습으로 되돌린다.
+     Google 화면에서 뒤로가기(bfcache 복원)하거나 팝업이 막혀 이동하지 않았을 때
+     버튼이 disabled·'Google 여는 중…'으로 굳어 있던 문제를 여기서 푼다. */
+  function resetLoginButtons() {
+    if (signInTimer) { clearTimeout(signInTimer); signInTimer = null; }
+    const modalBtn = $('#loginModalBtn');
+    if (modalBtn) {
+      modalBtn.disabled = false;
+      modalBtn.innerHTML = LOGIN_MODAL_HTML;
+    }
+    updateAuthUI(); // 상단 로그인 버튼의 표시·활성 상태를 현재 세션 기준으로 다시 계산
+  }
+
   async function signIn() {
     if (!AUTH) { openNick(); return; }
     if (!sb) { toast('로그인 준비 중이에요. 잠시 후 다시 눌러주세요'); return; }
@@ -1116,6 +1135,12 @@
         btn.disabled = true;
         btn.textContent = 'Google 여는 중…';
       }
+      // 화면이 넘어가지 않고 그대로 남으면(팝업 차단·네트워크 지연) 버튼이 굳지 않게 되돌린다
+      if (signInTimer) clearTimeout(signInTimer);
+      signInTimer = setTimeout(function () {
+        signInTimer = null;
+        if (!document.hidden) resetLoginButtons();
+      }, 12000);
       const res = await sb.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -1125,10 +1150,7 @@
       });
       if (res && res.error) throw res.error;
     } catch (e) {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<span class="g-mark" aria-hidden="true">G</span> Google로 로그인';
-      }
+      resetLoginButtons();
       toast('로그인 화면을 열지 못했어요. 잠시 후 다시 시도해 주세요');
     }
   }
@@ -1139,6 +1161,49 @@
     closeLogin();
     closeNick();
     toast('로그아웃했어요. 구경은 계속 할 수 있어요');
+  }
+
+  /* ─────────── OAuth에서 돌아왔을 때 복구 ─────────── */
+  let resyncBusy = false;
+
+  // 세션을 서버·저장소에서 다시 읽어 화면을 사실대로 맞춘다.
+  async function resyncSession() {
+    if (!AUTH) return;
+    if (!sb) {
+      // 라이브러리를 못 불러온 채로 돌아온 경우 한 번 다시 시도
+      if (!state.authError) return;
+      state.authError = false;
+      try {
+        sb = await createClient();
+        const res = await sb.auth.getSession();
+        applySession(res && res.data ? res.data.session : null);
+      } catch (e) {
+        state.authError = true;
+        updateAuthUI();
+      }
+      return;
+    }
+    if (resyncBusy) return;
+    resyncBusy = true;
+    try {
+      const res = await sb.auth.getSession();
+      applySession(res && res.data ? res.data.session : null);
+    } catch (e) { /* 다음 조작·폴링에서 다시 확인 */ }
+    resyncBusy = false;
+  }
+
+  /* 뒤로가기·앞으로가기(bfcache 복원)로 페이지가 얼어 있던 채 돌아왔을 때
+     잠깐 잠갔던 버튼·진행 상태를 모두 풀고 로그인 상태를 다시 확인한다. */
+  function recoverAfterReturn(fromCache) {
+    resetLoginButtons();
+    claimBusy = false;
+    const locBtn = $('#locateBtn');
+    if (locBtn) locBtn.classList.remove('is-busy');
+    if (!$('#claimModal').hidden) updateSubmitState();
+    if (state.selectedKey && !$('#cellSheet').hidden) openCell(state.selectedKey);
+    document.body.style.overflow =
+      ($('#claimModal').hidden && $('#loginModal').hidden && $('#nickModal').hidden) ? '' : 'hidden';
+    if (fromCache) resyncSession();
   }
 
   /* ─────────── 닉네임 ─────────── */
@@ -1178,15 +1243,65 @@
     document.body.style.overflow = '';
   }
 
-  function saveNick() {
-    if (requireLogin('이름을 저장하려면 Google 로그인이 필요해요.')) return;
+  /* ─────────── 닉네임 변경 = 내 땅 이름 옮기기 ─────────── */
+  // DB에는 사용자 id 컬럼이 없고 turfs.owner(닉네임 문자열)가 주인을 알아보는 유일한 표시다.
+  // 그래서 닉네임을 바꾸면 예전 이름으로 남은 내 땅·기록의 이름도 같이 옮겨 적는다.
+  // (스키마는 건드리지 않고, 프론트 상태 + 기존 REST PATCH 범위에서 처리한다.)
 
+  // 화면 상태에서 예전 이름으로 된 내 땅·기록을 새 이름으로 갈아입힌다.
+  // 옮긴 땅 key 목록을 돌려준다(서버 PATCH를 그 칸들로만 좁히는 데 쓴다).
+  function renameOwn(oldNick, newNick) {
+    if (!oldNick || oldNick === newNick) return [];
+    const keys = [];
+    state.turfs.forEach(function (t) {
+      if (t.owner === oldNick) {
+        t.owner = newNick;
+        keys.push(t.key);
+      }
+    });
+    state.claims.forEach(function (c) {
+      if (c.nick === oldNick) c.nick = newNick;
+    });
+    if (!LIVE) Local.write();
+    return keys;
+  }
+
+  // 서버 기록의 이름을 PATCH로 바꾸고, 실제로 바뀐 행 수를 돌려준다.
+  // keys를 주면 그 칸들로만 좁힌다(같은 닉네임을 쓰는 다른 사람의 칸까지 건드리지 않게).
+  async function pushNickRename(table, oldNick, newNick, keys, column) {
+    if (!LIVE || !state.session) return 0;
+    const parts = [column + '=eq.' + encodeURIComponent(oldNick)];
+    if (keys && keys.length && keys.length <= 120) {
+      parts.push('key=in.(' + keys.map(function (k) {
+        return '%22' + encodeURIComponent(k) + '%22';
+      }).join(',') + ')');
+    }
+    const query = 'select=' + (table === 'turfs' ? 'key' : 'id') + '&' + parts.join('&');
+    const res = await fetch(SB.base() + '/rest/v1/' + table + '?' + query, {
+      method: 'PATCH',
+      headers: SB.headers({ Prefer: 'return=representation' }),
+      body: JSON.stringify(column === 'owner' ? { owner: newNick } : { nick: newNick })
+    });
+    if (!res.ok) throw new Error(table + ' PATCH ' + res.status);
+    const rows = await res.json().catch(function () { return []; });
+    return Array.isArray(rows) ? rows.length : 0;
+  }
+
+  async function saveNick() {
+    if (renameBusy) return;
+    if (requireLogin('이름을 저장하려면 Google 로그인이 필요해요.')) return;
     const value = cleanNick($('#nickInput').value);
     if (value.length < 2) {
       toast('닉네임은 두 글자 이상으로 정해주세요');
       return;
     }
-    const isFirst = !state.nick;
+    const oldNick = state.nick;
+    const isFirst = !oldNick;
+    const changed = Boolean(oldNick) && oldNick !== value;
+
+    // ① 화면 속 내 땅부터 새 이름으로: 지도 색·내 땅 칸수·순위·랭킹·피드가 그대로 유지된다
+    const localKeys = changed ? renameOwn(oldNick, value) : [];
+
     state.nick = value;
     try { localStorage.setItem(nickKeyFor(state.user), state.nick); } catch (e) { /* 무시 */ }
     closeNick();
@@ -1204,8 +1319,34 @@
 
     if (isFirst) {
       showBurst('🌿', state.nick + ' 님, 출동 준비 완료', '지도를 눌러 첫 땅을 차지해보세요');
-    } else {
+      return;
+    }
+    if (!changed) {
       toast('닉네임을 ' + state.nick + '(으)로 바꿨어요');
+      return;
+    }
+
+    // ② 서버에 남은 기록도 새 이름으로: 새로고침·다시 접속·다른 기기에서도 내 땅으로 보인다
+    if (!LIVE || !state.session) {
+      toast('닉네임을 ' + state.nick + '(으)로 바꿨어요 · 내 땅 ' + localKeys.length + '칸도 새 이름으로 옮겼어요');
+      return;
+    }
+    renameBusy = true;
+    toast('닉네임을 ' + state.nick + '(으)로 바꾸는 중…');
+    try {
+      const turfsMoved = await pushNickRename('turfs', oldNick, value, localKeys, 'owner');
+      // 인증 기록은 권한이 막혀 있으면 0건으로 넘어간다(화면 기록은 위에서 이미 바뀜)
+      let claimsMoved = 0;
+      try {
+        claimsMoved = await pushNickRename('claims', oldNick, value, null, 'nick');
+      } catch (e) { /* 기록 갱신은 건너뛰기 */ }
+      toast('닉네임을 ' + state.nick + '(으)로 바꿨어요 · 내 땅 ' + Math.max(turfsMoved, localKeys.length) + '칸' +
+        (claimsMoved ? ' · 기록 ' + claimsMoved + '건' : '') + ' 옮김');
+    } catch (e) {
+      toast('이름은 바꿨지만 서버 기록은 옮기지 못했어요. 새로고침하면 내 땅이 남의 땅처럼 보일 수 있어요');
+    } finally {
+      renameBusy = false;
+      if (LIVE) refreshFromRemote();
     }
   }
 
@@ -1297,6 +1438,15 @@
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && LIVE) refreshFromRemote();
     });
+
+    // Google 로그인 화면에서 뒤로가기로 돌아오면 페이지가 떠나기 전 상태 그대로 얼어 있다.
+    // 떠날 때/돌아올 때 버튼을 원래대로 돌려 '로그인 버튼이 잠긴' 화면이 남지 않게 한다.
+    window.addEventListener('pageshow', function (e) {
+      recoverAfterReturn(Boolean(e.persisted));
+    });
+    window.addEventListener('pagehide', function () {
+      resetLoginButtons();
+    });
   }
 
   /* ─────────── 실시간 ─────────── */
@@ -1321,10 +1471,23 @@
     }
   }
 
+  /* ─────────── 홈 화면 앱(PWA) ─────────── */
+  // 앱 셸만 캐시하는 서비스 워커를 붙인다. 등록이 실패해도 앱은 평소대로 동작한다.
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost') return;
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {
+        /* 미리보기 파일·구형 브라우저 등에서의 등록 실패는 무시 */
+      });
+    });
+  }
+
   /* ─────────── 시작 ─────────── */
   async function init() {
     initMap();
     bindEvents();
+    registerServiceWorker();
 
     if (LIVE) {
       document.body.classList.add('is-live');
