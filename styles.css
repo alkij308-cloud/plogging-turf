@@ -706,7 +706,7 @@ body.dock-open .dock-hint { display: none; }
 .scrim {
   position: fixed; inset: 0;
   z-index: 700;
-  background: rgba(2, 8, 6, .58);
+  background: rgba(2, 8, 6, .48);
   backdrop-filter: blur(3px);
   animation: fadeIn .2s ease both;
 }

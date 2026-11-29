@@ -4,7 +4,8 @@
 남의 땅은 뺏고, 내 땅은 다시 인증해서 지킨다.
 
 - 빌드 도구 없음 — `index.html` 하나 열면 바로 실행되는 정적 웹앱
-- 지도: Leaflet 1.9.4 + OpenStreetMap 타일 (API 키 불필요, CDN)
+- 화면: **다크 게임 HUD + 네온 맵** (기본). 지도 오른쪽 위 `밝게` 버튼으로 밝은 지도와 전환되고, 선택은 기기에 저장돼요
+- 지도: Leaflet 1.9.4 + OpenStreetMap 타일 (API 키 불필요, CDN). 다크 맵은 같은 타일에 CSS 필터를 걸어 표현
 - 저장: **Supabase 키를 넣으면 실시간 공유**, 비워두면 이 기기 안에서만 도는 **로컬 미리보기 모드**
 - 모바일 우선(390×844 기준) UI
 
@@ -33,7 +34,7 @@ python3 -m http.server 8000
 ```
 plogging-turf/
 ├── index.html          화면 마크업 (지도 · 독 · 바텀시트 · 인증 모달)
-├── styles.css          디자인 시스템 (민트 = 내 땅, 코랄/주황 = 남의 땅)
+├── styles.css          디자인 시스템 (다크 게임 HUD · 네온 민트 = 내 땅, 코랄/네온 = 남의 땅)
 ├── app.js              격자 계산 · 지도 렌더 · 인증 · 랭킹/피드 · 저장소 어댑터
 ├── config.js           ← Supabase URL/KEY, 땅 크기, 기본 위치 (여기만 고치면 됨)
 ├── manifest.webmanifest 홈 화면 앱(PWA) 설정 (이름·색·아이콘)
