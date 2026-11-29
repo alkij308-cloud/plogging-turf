@@ -36,10 +36,16 @@ plogging-turf/
 ├── styles.css          디자인 시스템 (민트 = 내 땅, 코랄/주황 = 남의 땅)
 ├── app.js              격자 계산 · 지도 렌더 · 인증 · 랭킹/피드 · 저장소 어댑터
 ├── config.js           ← Supabase URL/KEY, 땅 크기, 기본 위치 (여기만 고치면 됨)
+├── manifest.webmanifest 홈 화면 앱(PWA) 설정 (이름·색·아이콘)
+├── sw.js               서비스 워커 — 앱 셸만 캐시, Supabase·구글 로그인·지도 타일은 통과
 ├── supabase_schema.sql Supabase 테이블 · RLS 정책 · Realtime 설정
 ├── assets/
+│   ├── icon-192.png · icon-512.png · icon-maskable-512.png   홈 화면 아이콘
 │   ├── sample-photo.jpg        데모 인증 사진
 │   └── fonts/PretendardVariable.woff2
+├── tools/
+│   ├── make-icons.py           아이콘 다시 만들기 (파비콘 SVG와 같은 그림)
+│   └── test-app-logic.py       닉네임 변경·로그인 버튼 복구 로직 검사
 ├── preview_map.png     모바일 지도 화면
 └── preview_claim.png   인증(뺏기) 모달 화면
 ```
@@ -107,7 +113,20 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
 - `config.js`에 Supabase 키를 넣었다면 그 키도 같이 올라간다(anon 키는 공개 전제 키).
 - 같은 와이파이가 아니어도, 서로 다른 폰이어도 같은 땅을 두고 경쟁한다.
 
-## 5. 게임 규칙 (구현된 것)
+## 5. 홈 화면 앱(PWA)으로 설치
+
+휴대폰 브라우저에서 라이브 주소를 열고 **홈 화면에 추가**하면 주소창 없이 앱처럼 열린다.
+
+- `manifest.webmanifest` — 이름 `줍깅 땅따먹기`, 짧은 이름 `줍깅`, `display: standalone`,
+  테마/배경색 `#0E1F19`, 아이콘 192·512(+ maskable)
+- `sw.js` — 앱 셸(index·css·js·config·manifest·아이콘·폰트)만 캐시하고 **네트워크 우선**으로 최신 코드를 쓴다.
+  Supabase(`*.supabase.co`) · Google 로그인 · OpenStreetMap 타일 · CDN 요청은 `fetch`에서 아예 가로채지 않고
+  그대로 통과시킨다. 오프라인이면 캐시된 셸로 열리고, 안내 화면이 뜬다.
+- 아이콘을 바꾸려면 `python3 tools/make-icons.py` (Pillow) — 파비콘 SVG와 같은 그림으로 다시 만든다.
+
+> `sw.js`는 파일을 바꿔도 방문자가 바로 새 버전을 받지 않을 수 있다. 캐시 이름(`CACHE`)을 올려 주면 확실히 갈린다.
+
+## 6. 게임 규칙 (구현된 것)
 
 - **격자**: 위경도 0.001도 = 약 111m × 88m 사각형 한 칸 (`GRID_DEG`로 조절)
 - **빈 땅**: 점선 없이 빈 상태 → 탭하면 "이 땅 점령하기"
@@ -123,7 +142,7 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
 - **피드**: 최근 점령/뺏기/방어 기록 + 사진 썸네일
 - **내 위치**: GPS 허용 시 파란 점과 **150m 점선 원**으로 표시하고 그 자리로 이동. 거부하면 수원역 기준으로 열린다(구경만 가능)
 
-## 6. 손보고 싶을 때
+## 7. 손보고 싶을 때
 
 | 바꾸고 싶은 것 | 위치 |
 |---|---|
@@ -134,9 +153,13 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
 | 데모 라이벌·메모 | `app.js` → `seedDemo()` |
 | 문구·브랜딩 | `index.html` 상단 `topbar`, `styles.css` |
 
-## 7. 지금 MVP의 한계 (다음 단계 후보)
+## 8. 지금 MVP의 한계 (다음 단계 후보)
 
 - 로그인은 붙었지만 **RLS 정책이 아직 공개 쓰기**다 → 로그인 사용자만 쓰도록 `auth.uid()` 기반으로 조일 수 있다
+- **닉네임을 바꾸면** 그 이름으로 점령해 둔 땅·기록의 주인 이름도 함께 옮겨 적는다(로그인 상태면 Supabase `turfs` PATCH까지).
+  단 `turfs.owner`가 닉네임 문자열이라 사용자 id로 구분하지 못한다 — 같은 닉네임을 쓰는 사람이 있으면 그 땅도 같이 바뀔 수 있고,
+  피드(`claims`)의 과거 기록은 RLS에 UPDATE 정책이 없어 서버에서는 그대로 남는다.
+  근본 해결은 `turfs`/`claims`에 `user_id`(auth.uid()) 컬럼을 두는 것.
 - 위치 위조(개발자 도구)로 멀리서도 점령 가능 → 인증 시 `geolocation` 좌표를 서버에서 검증하는 Edge Function 필요
   (지금의 150m 제한은 브라우저에서만 검사하는 클라이언트 규칙이다)
 - 사진을 DB에 data URL로 저장(칸당 60~90KB) → 사용자가 늘면 Storage 버킷으로 옮기는 게 좋다
