@@ -318,7 +318,7 @@
       run();
       return;
     }
-    state.armedReport = { id: id, until: Date.now() + 5000 };
+    state.armedReport = { id: id, until: Date.now() + 10000 };
     if (rerender) rerender();
   }
 
