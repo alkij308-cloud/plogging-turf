@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark light">
+<title>인증 모달 카메라 미리보기 (임시)</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { background: #060F0C; }
+  .pv { display: flex; flex-wrap: wrap; gap: 18px; justify-content: center; padding: 18px 12px 40px; }
+  .pv .modal-card { width: 100%; max-width: 392px; max-height: none; animation: none; }
+  .pv-title { width: 100%; text-align: center; font-size: 12px; color: #86A398; font-weight: 700; letter-spacing: -.2px; }
+</style>
+</head>
+<body>
+<p class="pv-title">임시 미리보기 · 인증 모달의 실시간 카메라 UI(왼쪽)와 권한 거부 안내(오른쪽)</p>
+<div class="pv">
+
+  <!-- ① 라이브 카메라 상태 -->
+  <div class="modal-card" role="dialog" aria-label="인증 모달 미리보기">
+    <button class="modal-x" type="button" aria-label="닫기">✕</button>
+    <p class="modal-kicker">빈 땅 점령</p>
+    <h2 class="modal-title">이 땅, 내 걸로 만들기</h2>
+    <p class="modal-sub">지금 카메라로 주운 쓰레기를 찍으면 인증 끝.</p>
+    <p class="claim-target">37.2655°N 126.9995°E · 약 100m 칸 · 지금 24m 거리</p>
+
+    <div class="cam">
+      <div class="cam-stage">
+        <video playsinline autoplay muted aria-label="실시간 카메라 화면"></video>
+        <span class="cam-reticle" aria-hidden="true"></span>
+        <span class="cam-live"><i aria-hidden="true"></i>LIVE</span>
+      </div>
+      <p class="cam-tip"><span aria-hidden="true">📷</span>앨범 선택은 없어요 · 지금 찍은 사진만 인증돼요</p>
+    </div>
+
+    <div class="cam-actions">
+      <button class="cam-shutter" type="button">
+        <span class="cam-shutter-dot" aria-hidden="true"></span>촬영하기
+      </button>
+    </div>
+
+    <label class="field">
+      <span class="field-label">한 줄 메모 <em>선택</em></span>
+      <input type="text" maxlength="40" placeholder="예) 공원 입구 담배꽁초 20개 주웠다">
+      <span class="counter"><span>0</span>/40</span>
+    </label>
+
+    <button class="btn-primary" type="button" disabled>촬영하면 인증할 수 있어요</button>
+    <p class="fineprint">사진은 이 기기에서 720px로 줄여 저장돼요. 위치는 지도 표시에만 써요.</p>
+  </div>
+
+  <!-- ② 촬영 완료 상태 -->
+  <div class="modal-card" role="dialog" aria-label="촬영 완료 미리보기">
+    <p class="modal-kicker">내 땅 방어</p>
+    <h2 class="modal-title">한 번 더 인증하기</h2>
+    <p class="modal-sub">지금 카메라로 다시 찍으면 점령 시간이 갱신돼요.</p>
+    <p class="claim-target">37.2656°N 126.9997°E · 약 100m 칸 · 지금 12m 거리</p>
+
+    <div class="cam">
+      <div class="cam-stage">
+        <video playsinline autoplay muted style="visibility:hidden"></video>
+        <img id="pvShot" alt="촬영한 인증 사진 미리보기">
+        <span class="cam-stamp">2026.11.30 00:52 · 37.2656, 126.9997</span>
+      </div>
+    </div>
+
+    <div class="cam-actions">
+      <button class="cam-retake" type="button">↺ 다시 찍기</button>
+    </div>
+
+    <label class="field">
+      <span class="field-label">한 줄 메모 <em>선택</em></span>
+      <input type="text" maxlength="40" value="아파트 화단 담배꽁초 12개">
+      <span class="counter"><span>21</span>/40</span>
+    </label>
+
+    <button class="btn-primary" type="button">인증하고 다시 다지기</button>
+    <p class="fineprint">사진은 이 기기에서 720px로 줄여 저장돼요. 위치는 지도 표시에만 써요.</p>
+  </div>
+
+  <!-- ③ 권한 거부 상태 -->
+  <div class="modal-card" role="dialog" aria-label="권한 거부 미리보기">
+    <p class="modal-kicker">땅 뺏기</p>
+    <h2 class="modal-title">카메라를 열 수 없어요</h2>
+    <p class="modal-sub">앨범 사진으로는 인증할 수 없어요.</p>
+    <p class="claim-target">37.2655°N 126.9995°E · 약 100m 칸 · 지금 80m 거리</p>
+
+    <div class="cam">
+      <div class="cam-blocked">
+        <span class="cam-blocked-ico" aria-hidden="true">🚫</span>
+        <strong>카메라 권한이 꺼져 있어요</strong>
+        <em>주소창의 자물쇠(ⓘ) → 카메라 → 허용으로 바꾸고 아래 버튼을 눌러 주세요. 앨범 사진으로는 인증할 수 없어요.</em>
+        <button class="cam-reopen" type="button">카메라 다시 열기</button>
+      </div>
+    </div>
+
+    <div class="cam-actions">
+      <button class="cam-shutter" type="button" disabled>
+        <span class="cam-shutter-dot" aria-hidden="true"></span>촬영하기
+      </button>
+    </div>
+
+    <button class="btn-primary" type="button" disabled>촬영하면 인증할 수 있어요</button>
+    <p class="fineprint">권한을 허용하면 바로 촬영할 수 있어요.</p>
+  </div>
+
+</div>
+
+<script>
+  /* 가짜 카메라: 캔버스에 그린 장면을 video의 스트림으로 흘려 뷰파인더처럼 보이게 */
+  (function () {
+    var c = document.createElement('canvas');
+    c.width = 960; c.height = 720;
+    var ctx = c.getContext('2d');
+    var t = 0;
+    function draw() {
+      ctx.fillStyle = '#16302A'; ctx.fillRect(0, 0, 960, 720);
+      ctx.fillStyle = '#1E4238'; ctx.fillRect(0, 470, 960, 250);
+      ctx.fillStyle = '#2C5B4C'; ctx.fillRect(0, 150, 960, 40);
+      ctx.fillStyle = '#7C8F88'; ctx.fillRect(120, 250, 260, 220);
+      ctx.fillStyle = '#5C6E68'; ctx.fillRect(620, 300, 180, 170);
+      ctx.fillStyle = '#3E5C51'; ctx.beginPath(); ctx.arc(430, 300, 90, 0, 6.3); ctx.fill();
+      ctx.fillStyle = '#C8E6D9'; ctx.fillRect(250 + (t % 80), 560, 46, 22);
+      ctx.fillStyle = '#D8A24B'; ctx.fillRect(560, 590, 30, 18);
+      t++;
+      requestAnimationFrame(draw);
+    }
+    draw();
+    var stream = c.captureStream(12);
+    document.querySelectorAll('video').forEach(function (v) { v.srcObject = stream; v.play().catch(function () {}); });
+    var shot = document.getElementById('pvShot');
+    if (shot) setTimeout(function () { shot.src = c.toDataURL('image/jpeg', 0.8); }, 300);
+  })();
+</script>
+</body>
+</html>
