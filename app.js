@@ -11,7 +11,11 @@
     DEFAULT_CENTER: [37.2657, 127.0001], // GPS 거부 시 기본 위치(수원역)
     DEFAULT_ZOOM: 17,
     POLL_MS: 8000,
-    MAX_CLAIM_DIST_M: 150         // 내 GPS 반경: 이 거리 안의 칸만 점령·뺏기·방어 가능
+    MAX_CLAIM_DIST_M: 150,        // 내 GPS 반경: 이 거리 안의 칸만 점령·뺏기·방어 가능
+    DEFEND_COOLDOWN_MS: 1800000,  // 내 땅을 다시 방어 인증하는 최소 간격(30분)
+    STEAL_COOLDOWN_MS: 300000,    // 방금 점령된 남의 땅을 뺏을 수 있는 최소 대기(5분)
+    USER_COOLDOWN_MS: 60000,      // 개인 연속 인증 도배 방지(60초)
+    SERVER_REPORTS: false         // Supabase reports 테이블에 신고도 남기기(supabase_reports.sql 적용 후 켠다)
   }, window.PLOGGING_CONFIG || {});
 
   const LIVE = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
@@ -19,12 +23,18 @@
   const AUTH = LIVE && !/^(0|false|no)$/i.test(String(CFG.AUTH || 'on'));
   const GRID = Number(CFG.GRID_DEG) || 0.001;
   const MAX_DIST = Math.max(1, Number(CFG.MAX_CLAIM_DIST_M) || 150);
+  const DEFEND_MS = Math.max(0, Number(CFG.DEFEND_COOLDOWN_MS) || 0);
+  const STEAL_MS = Math.max(0, Number(CFG.STEAL_COOLDOWN_MS) || 0);
+  const USER_MS = Math.max(0, Number(CFG.USER_COOLDOWN_MS) || 0);
+  const SERVER_REPORTS = Boolean(CFG.SERVER_REPORTS);
   // 위치를 이만큼 오래 들고 있었으면 새로 받아온다(걸어서 이동한 경우 대비)
   const LOC_MAX_AGE_MS = 60000;
   const GEO_BLOCK_MSG = '현재 위치를 확인해야 땅을 차지할 수 있어요 (GPS 권한을 허용해 주세요)';
   const NICK_KEY = 'jubgging.turf.nick.v1';
   const DATA_KEY = 'jubgging.turf.data.v1';
   const MAP_KEY = 'jubgging.turf.basemap.v1'; // 지도 밝기 선택 저장
+  const LAST_CLAIM_KEY = 'jubgging.turf.lastclaim.v1'; // 개인 연속 인증 쿨타임 기준 시각
+  const REPORT_KEY = 'jubgging.turf.reports.v1';       // 내가 신고한 인증 목록(이 기기)
   const MY_COLOR = '#1FE8A6';                // 내 땅: 네온 민트
   const OTHER_COLORS = ['#FF7A54', '#FFC24B', '#AD8BFF', '#FF6FAA', '#FF9A5C', '#5C93FF', '#FF6FB5', '#B79BFF'];
   // 지도 타일: 키 없이 쓸 수 있는 OpenStreetMap 하나만 받고,
@@ -55,12 +65,14 @@
     myLoc: null,
     myLocAt: 0,
     tab: 'map',
-    mapMode: 'dark' // 'dark' | 'light'
+    mapMode: 'dark', // 'dark' | 'light'
+    revealedReports: new Set() // '보기'를 눌러 이번 화면에서만 풀어본 신고 항목
   };
 
   let map, baseLayer, gridLayer, turfLayer, selectLayer, rangeLayer, rangeCircle, meMarker, pollTimer, sb = null;
   let geoPending = null;
   let claimBusy = false;
+  let claimSaving = false; // 저장 요청 중에는 버튼·안내 문구를 건드리지 않는다
   let renameBusy = false; // 닉네임 변경으로 서버 기록을 옮기는 중
 
   /* ─────────── 격자 유틸 ─────────── */
@@ -138,6 +150,166 @@
     return new Date(t).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
   }
   function isMine(t) { return t && t.owner === state.nick; }
+
+  /* ─────────── 쿨타임 (연속 인증 도배 막기) ─────────── */
+  function msOf(iso) {
+    const t = new Date(iso).getTime();
+    return isNaN(t) ? 0 : t;
+  }
+
+  // 남은 시간을 '30분' / '4분 20초' / '45초' 로
+  function cdText(ms) {
+    const sec = Math.max(0, Math.ceil(ms / 1000));
+    if (sec >= 60) {
+      const m = Math.floor(sec / 60);
+      const r = sec % 60;
+      return r ? m + '분 ' + r + '초' : m + '분';
+    }
+    return sec + '초';
+  }
+
+  /* 이 칸에 지금 인증하면 어떤 행동(방어/뺏기/점령)이 되는지와 남은 대기 시간.
+     · 내 땅  → 방어. 내가 마지막으로 인증한 시각(claimedAt)에서 30분
+     · 남의 땅 → 뺏기. 상대가 방금(5분 안) 점령한 땅은 그동안 보호된다 */
+  function cellCooldown(key, nowMs) {
+    const now = nowMs || Date.now();
+    const t = state.turfs.get(key);
+    if (!t) return { action: 'claim', remainMs: 0, limitMs: 0 };
+    const mine = isMine(t);
+    const limitMs = mine ? DEFEND_MS : STEAL_MS;
+    const at = msOf(t.claimedAt);
+    const remainMs = at ? Math.max(0, limitMs - (now - at)) : 0;
+    return { action: mine ? 'defend' : 'steal', remainMs: remainMs, limitMs: limitMs, claimedAt: at };
+  }
+
+  function cellCooldownLabel(cd) {
+    if (!cd || cd.remainMs <= 0) return '';
+    return cdText(cd.remainMs) + ' 뒤 다시 ' + (cd.action === 'defend' ? '방어' : '뺏기') + ' 가능';
+  }
+
+  function lastClaimKey() {
+    return state.user ? LAST_CLAIM_KEY + '.' + state.user.id : LAST_CLAIM_KEY;
+  }
+
+  // 내가 마지막으로 인증한 시각 (이 기기 기록 + 지금 불러온 내 기록 중 더 최근)
+  function lastClaimMs() {
+    let at = 0;
+    try { at = msOf(localStorage.getItem(lastClaimKey())); } catch (e) { at = 0; }
+    for (let i = 0; i < state.claims.length; i++) {
+      const c = state.claims[i];
+      if (c && c.nick === state.nick) { at = Math.max(at, msOf(c.createdAt)); break; }
+    }
+    return at;
+  }
+
+  // 개인 연속 인증 쿨타임 남은 시간(0이면 바로 인증 가능)
+  function userCooldown(nowMs) {
+    const now = nowMs || Date.now();
+    const at = lastClaimMs();
+    if (!at) return 0;
+    return Math.max(0, USER_MS - (now - at));
+  }
+
+  function markClaimTime(iso) {
+    try { localStorage.setItem(lastClaimKey(), iso || new Date().toISOString()); } catch (e) { /* 무시 */ }
+  }
+
+  /* ─────────── 신고 (허위 인증 가리기) ─────────── */
+  // claims.action CHECK('claim','steal','defend')와 RLS(insert는 로그인 사용자)를 건드리지 않도록
+  // 신고는 이 기기(localStorage)에 먼저 남기고, reports 테이블을 만든 뒤 CFG.SERVER_REPORTS를 켜면 서버에도 남긴다.
+  function reportStore() {
+    try {
+      const raw = localStorage.getItem(REPORT_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function reportStoreWrite(list) {
+    try { localStorage.setItem(REPORT_KEY, JSON.stringify(list.slice(0, 200))); } catch (e) { /* 무시 */ }
+  }
+
+  // 인증 한 건의 신고 식별자 (서버 id가 있으면 그것, 없으면 칸+닉+시각)
+  function reportIdFor(item) {
+    if (!item) return '';
+    if (item.id) return 'c:' + item.id;
+    return 'k:' + (item.turfKey || '') + '|' + (item.nick || '') + '|' + (item.createdAt || '');
+  }
+
+  function isReported(item) {
+    if (!item) return false;
+    const id = reportIdFor(item);
+    const tKey = item.turfKey || '';
+    const at = item.createdAt || '';
+    return reportStore().some(function (r) {
+      if (r.id === id) return true;
+      return Boolean(tKey && at && r.turfKey === tKey && r.nick === item.nick && r.createdAt === at);
+    });
+  }
+
+  function reportCount() { return reportStore().length; }
+
+  async function submitReport(item) {
+    if (!item) return false;
+    if (item.nick && item.nick === state.nick) {
+      toast('내 인증은 신고할 수 없어요');
+      return false;
+    }
+    const id = reportIdFor(item);
+    const list = reportStore();
+    if (list.some(function (r) { return r.id === id; })) {
+      toast('이미 신고한 인증이에요');
+      return false;
+    }
+    list.unshift({
+      id: id,
+      turfKey: item.turfKey || '',
+      nick: item.nick || '',
+      createdAt: item.createdAt || '',
+      action: item.action || '',
+      at: new Date().toISOString(),
+      reporter: state.nick || ''
+    });
+    reportStoreWrite(list);
+
+    // DB 확장(reports 테이블) 적용 후 CFG.SERVER_REPORTS를 켜면 서버에도 기록이 남는다.
+    // 실패해도 내 화면의 가림은 그대로 유지한다(400·404로 인증 자체를 막지 않는다).
+    if (SERVER_REPORTS && LIVE) {
+      try {
+        await fetch(SB.base() + '/rest/v1/reports', {
+          method: 'POST',
+          headers: SB.headers({ Prefer: 'return=minimal' }),
+          body: JSON.stringify([{
+            turf_key: item.turfKey || '',
+            nick: item.nick || '',
+            claim_created_at: item.createdAt || null,
+            reporter: state.nick || ''
+          }])
+        });
+      } catch (e) { /* 서버 기록 실패는 조용히 넘어간다 */ }
+    }
+
+    state.revealedReports.delete(id);
+    toast('신고 접수 · 내 화면에서는 바로 가려요');
+    renderPanel();
+    if (state.selectedKey) openCell(state.selectedKey);
+    return true;
+  }
+
+  // 두 번 눌러 확인(실수 신고 방지): 첫 클릭은 문구만 바꾸고 4초 뒤 원래대로
+  function armConfirm(btn, label, run) {
+    if (!btn) return;
+    if (btn.getAttribute('data-armed') === '1') { run(); return; }
+    const prev = btn.textContent;
+    btn.setAttribute('data-armed', '1');
+    btn.classList.add('is-armed');
+    btn.textContent = label;
+    setTimeout(function () {
+      btn.setAttribute('data-armed', '0');
+      btn.classList.remove('is-armed');
+      btn.textContent = prev;
+    }, 4000);
+  }
 
   // '#1FE8A6' → 'rgba(31, 232, 166, .6)' : SVG 발광 필터 색에 쓴다
   function hexRgba(hex, a) {
@@ -661,9 +833,12 @@
 
     if (state.tab === 'feed') {
       const list = state.claims.slice(0, 30);
+      const reports = reportCount();
       panel.innerHTML =
-        '<div class="panel-head"><h2>최근 뺏고 뺏김</h2><span>' + (list.length ? list.length + '건' : '') + '</span></div>' +
-        (list.length ? '<ul class="feed-list">' + list.map(function (c) {
+        '<div class="panel-head"><h2>최근 뺏고 뺏김</h2><span>' +
+        (list.length ? list.length + '건' + (reports ? ' · 신고 ' + reports + '건 가림' : '') : '') +
+        '</span></div>' +
+        (list.length ? '<ul class="feed-list">' + list.map(function (c, i) {
           const emoji = c.action === 'steal' ? '🔥' : c.action === 'defend' ? '🛡️' : '🌱';
           let text;
           if (c.action === 'steal') {
@@ -673,15 +848,47 @@
           } else {
             text = '<b>' + esc(c.nick) + '</b> 님이 새 땅을 차지했어요';
           }
-          return '<li class="feed-row">' +
-            '<span class="feed-emoji">' + emoji + '</span>' +
-            '<div class="feed-body"><p class="feed-text">' + text + '</p>' +
-            (c.memo ? '<p class="feed-memo">“' + esc(c.memo) + '”</p>' : '') +
-            '<span class="feed-time">' + timeAgo(c.createdAt) + '</span></div>' +
-            (c.photo ? '<img class="feed-thumb" src="' + esc(c.photo) + '" alt="" loading="lazy">' : '') +
+          const mine = c.nick === state.nick;
+          const rid = reportIdFor(c);
+          const reported = isReported(c);
+          const revealed = reported && state.revealedReports.has(rid);
+          return '<li class="feed-row' + (reported && !revealed ? ' is-reported' : '') + '">' +
+            '<div class="feed-main' + (reported && !revealed ? ' is-blurred' : '') + '">' +
+              '<span class="feed-emoji">' + emoji + '</span>' +
+              '<div class="feed-body"><p class="feed-text">' + text + '</p>' +
+              (c.memo ? '<p class="feed-memo">“' + esc(c.memo) + '”</p>' : '') +
+              '<span class="feed-time">' + timeAgo(c.createdAt) + '</span></div>' +
+              (c.photo ? '<img class="feed-thumb" src="' + esc(c.photo) + '" alt="" loading="lazy">' : '') +
+            '</div>' +
+            (reported
+              ? '<p class="feed-veil"><span>🚩 신고로 가려진 인증</span>' +
+                '<button class="veil-toggle" type="button" data-reveal="' + esc(rid) + '">' +
+                (revealed ? '가리기' : '보기') + '</button></p>'
+              : (mine ? '' : '<button class="report-btn" type="button" data-idx="' + i + '">🚩 신고</button>')) +
             '</li>';
         }).join('') + '</ul>'
           : '<div class="empty-state"><span>🍃</span>아직 기록이 없어요.<br>첫 땅을 차지해보세요.</div>');
+
+      // 신고 · 보기 토글은 다시 그릴 때마다 붙는다
+      $$('.report-btn', panel).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const idx = Number(btn.getAttribute('data-idx'));
+          const c = state.claims[idx];
+          if (!c) return;
+          armConfirm(btn, '한 번 더 누르면 신고', function () {
+            submitReport({ id: c.id, turfKey: c.turfKey, nick: c.nick, createdAt: c.createdAt, action: c.action });
+          });
+        });
+      });
+      $$('.veil-toggle', panel).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const rid = btn.getAttribute('data-reveal');
+          if (!rid) return;
+          if (state.revealedReports.has(rid)) state.revealedReports.delete(rid);
+          else state.revealedReports.add(rid);
+          renderPanel();
+        });
+      });
       return;
     }
     panel.innerHTML = '';
@@ -716,6 +923,8 @@
     const cell = cellFromKey(key);
     const t = state.turfs.get(key);
     const box = $('#cellSheetBody');
+    const cd = cellCooldown(key);
+    const cdLabel = cellCooldownLabel(cd);
     let html = '';
 
     if (!t) {
@@ -725,16 +934,19 @@
         '<p class="sheet-sub">여기서 쓰레기를 한 줌 주우면<br>바로 내 땅이 돼요.</p>' +
         '<div class="sheet-meta"><span class="meta-chip">약 100m × 100m</span><span class="meta-chip">점령 가능</span>' + rangeChipHtml(key) + '</div>' +
         '<div class="coord">' + coordText(cell) + '</div>' +
-        '<button class="btn-primary" type="button" data-act="claim">이 땅 점령하기</button>';
+        '<button class="btn-primary" id="sheetClaimBtn" type="button" data-act="claim">이 땅 점령하기</button>';
     } else if (isMine(t)) {
       html =
         '<p class="sheet-kicker"><span class="dot" style="background:' + MY_COLOR + '"></span>내 땅</p>' +
         '<h2 class="sheet-title">내가 지키는 땅</h2>' +
         '<p class="sheet-sub">' + timeAgo(t.claimedAt) + ' 점령 · ' + (t.count || 1) + '번 인증</p>' +
-        '<div class="sheet-meta">' + rangeChipHtml(key) + '</div>' +
-        (t.photo ? '<figure class="claim-photo"><img src="' + esc(t.photo) + '" alt="내 인증 사진"><figcaption>' + timeAgo(t.claimedAt) + ' 인증</figcaption></figure>' : '') +
+        '<div class="sheet-meta">' + rangeChipHtml(key) +
+        (cdLabel ? '<span class="meta-chip cool">🛡️ ' + cdLabel + '</span>' : '') + '</div>' +
+        (t.photo ? claimPhotoHtml(t) : '') +
         (t.memo ? '<blockquote class="claim-memo">“' + esc(t.memo) + '”</blockquote>' : '') +
-        '<div class="sheet-actions"><button class="btn-primary" type="button" data-act="claim">한 번 더 인증하기</button></div>' +
+        '<div class="sheet-actions"><button class="btn-primary" id="sheetClaimBtn" type="button" data-act="claim"' +
+        (cdLabel ? ' disabled' : '') + '>' + (cdLabel || '한 번 더 인증하기') + '</button></div>' +
+        '<p class="cd-line" id="sheetCdLine"' + (cdLabel ? '' : ' hidden') + '>' + esc(cdLineText(cd)) + '</p>' +
         '<p class="fineprint">다시 인증하면 점령 시간이 새로워져요.</p>';
     } else {
       html =
@@ -743,22 +955,104 @@
         '<p class="sheet-sub">' + timeAgo(t.claimedAt) + ' 점령 · ' + (t.count || 1) + '번 인증</p>' +
         '<div class="sheet-meta">' +
         (t.prevOwner ? '<span class="meta-chip hot">' + esc(t.prevOwner) + ' 님에게서 뺏음</span>' : '') +
-        '<span class="meta-chip">여기서 인증하면 내 땅</span>' + rangeChipHtml(key) + '</div>' +
-        (t.photo ? '<figure class="claim-photo"><img src="' + esc(t.photo) + '" alt="' + esc(t.owner) + ' 님의 인증 사진"><figcaption>' + timeAgo(t.claimedAt) + ' 인증</figcaption></figure>' : '') +
+        '<span class="meta-chip">여기서 인증하면 내 땅</span>' + rangeChipHtml(key) +
+        (cdLabel ? '<span class="meta-chip cool">🛡️ ' + cdLabel + '</span>' : '') + '</div>' +
+        (t.photo ? claimPhotoHtml(t) : '') +
         (t.memo ? '<blockquote class="claim-memo">“' + esc(t.memo) + '”</blockquote>' : '') +
         '<div class="coord">' + coordText(cell) + '</div>' +
-        '<div class="sheet-actions"><button class="btn-primary btn-coral" type="button" data-act="claim">' + esc(t.owner) + ' 님의 땅 뺏기</button></div>' +
-        '<p class="fineprint">이 자리에서 줍깅 인증을 하면 땅이 내 것으로 넘어와요.</p>';
+        '<div class="sheet-actions"><button class="btn-primary btn-coral" id="sheetClaimBtn" type="button" data-act="claim"' +
+        (cdLabel ? ' disabled' : '') + '>' + (cdLabel || esc(t.owner) + ' 님의 땅 뺏기') + '</button></div>' +
+        '<p class="cd-line" id="sheetCdLine"' + (cdLabel ? '' : ' hidden') + '>' + esc(cdLineText(cd)) + '</p>' +
+        '<p class="fineprint">이 자리에서 줍깅 인증을 하면 땅이 내 것으로 넘어와요.</p>' +
+        '<button class="report-btn sheet-report" type="button" data-report-turf="1">🚩 이 인증 신고</button>';
     }
 
     box.innerHTML = html;
     const claimBtn = box.querySelector('[data-act="claim"]');
     if (claimBtn) claimBtn.addEventListener('click', function () { openClaim(key); });
 
+    // 신고로 가려진 사진 '보기/가리기'
+    $$('.veil-toggle', box).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const rid = btn.getAttribute('data-reveal');
+        if (!rid) return;
+        if (state.revealedReports.has(rid)) state.revealedReports.delete(rid);
+        else state.revealedReports.add(rid);
+        openCell(key);
+      });
+    });
+
+    const repBtn = box.querySelector('[data-report-turf]');
+    if (repBtn) {
+      repBtn.addEventListener('click', function () {
+        armConfirm(repBtn, '한 번 더 누르면 신고', function () {
+          submitReport({ id: '', turfKey: t.key, nick: t.owner, createdAt: t.claimedAt, action: 'turf' });
+        });
+      });
+    }
+
     showSheet();
     if (!map.getBounds().contains([cell.lat, cell.lng])) {
       map.panTo([cell.lat, cell.lng], { animate: true, duration: .4 });
     }
+  }
+
+  // 인증 사진: 신고한 항목은 흐리게 가리고 토글로만 볼 수 있다
+  function claimPhotoHtml(t) {
+    const item = { id: '', turfKey: t.key, nick: t.owner, createdAt: t.claimedAt };
+    const rid = reportIdFor(item);
+    const reported = isReported(item);
+    const revealed = reported && state.revealedReports.has(rid);
+    const hidden = reported && !revealed;
+    return '<figure class="claim-photo' + (hidden ? ' is-hidden' : '') + '">' +
+      '<img src="' + esc(t.photo) + '" alt="' + esc(t.owner) + ' 님의 인증 사진">' +
+      '<figcaption>' + timeAgo(t.claimedAt) + ' 인증</figcaption>' +
+      (hidden ? '<span class="claim-veil">🚩 신고로 가려진 인증</span>' : '') +
+      (reported
+        ? '<button class="veil-toggle claim-veil-btn" type="button" data-reveal="' + esc(rid) + '">' +
+          (revealed ? '가리기' : '보기') + '</button>'
+        : '') +
+      '</figure>';
+  }
+
+  // 쿨타임 안내 문장(시트·모달 공통)
+  function cdLineText(cd) {
+    const label = cellCooldownLabel(cd);
+    if (!label) return '';
+    return (cd.action === 'defend' ? '🛡️ ' : '⏳ ') + label +
+      (cd.action === 'defend' ? ' · 같은 칸 연속 인증을 막고 있어요' : ' · 방금 점령된 땅은 잠깐 보호돼요');
+  }
+
+  // 시트의 쿨타임 배지·버튼 문구를 1초마다 갱신(시트 전체를 다시 그리지 않는다)
+  function updateCooldownUI() {
+    const key = state.selectedKey;
+    if (!key) return;
+    const t = state.turfs.get(key);
+    const cd = cellCooldown(key);
+    const label = cellCooldownLabel(cd);
+    const line = $('#sheetCdLine');
+    const btn = $('#sheetClaimBtn');
+    if (line) {
+      if (label) { line.hidden = false; line.textContent = cdLineText(cd); }
+      else line.hidden = true;
+    }
+    if (btn) {
+      if (label) { btn.disabled = true; btn.textContent = label; }
+      else if (t) {
+        btn.disabled = false;
+        btn.textContent = isMine(t) ? '한 번 더 인증하기' : t.owner + ' 님의 땅 뺏기';
+      }
+    }
+  }
+
+  let cdTimer;
+  function startCooldownTicker() {
+    clearInterval(cdTimer);
+    cdTimer = setInterval(function () {
+      if (document.hidden) return;
+      if (!$('#cellSheet').hidden) updateCooldownUI();
+      if (!$('#claimModal').hidden && !claimSaving) updateSubmitState();
+    }, 1000);
   }
 
   function showSheet() {
@@ -849,8 +1143,21 @@
   /* ─────────── 인증 모달 ─────────── */
   async function openClaim(key) {
     if (claimBusy) return;
+
+    // 0) 쿨타임 먼저: 카메라를 켜기 전에 같은 칸 도배·연속 인증을 막는다
+    const cd = cellCooldown(key);
+    if (cd.remainMs > 0) {
+      toast(cdLineText(cd));
+      return;
+    }
+    const wait = userCooldown();
+    if (wait > 0) {
+      toast('⏳ 연속 인증 방지 · ' + cdText(wait) + ' 뒤 다시 인증할 수 있어요');
+      return;
+    }
+
     claimBusy = true;
-    // 1) 물리적 제한 먼저: 내 GPS 반경 안인지
+    // 1) 물리적 제한: 내 GPS 반경 안인지
     const gate = await gateClaim(key);
     claimBusy = false;
     if (!gate) return; // 위치 거부·실패 또는 반경 밖 → 토스트로 이미 안내됨
@@ -864,9 +1171,9 @@
     $('#claimKicker').textContent = !t ? '빈 땅 점령' : isMine(t) ? '내 땅 방어' : '땅 뺏기';
     $('#claimTitle').textContent = !t ? '이 땅, 내 걸로 만들기' : isMine(t) ? '한 번 더 인증하기' : t.owner + ' 님의 땅 뺏기';
     $('#claimSub').textContent = !t
-      ? '주운 쓰레기를 한 장 찍으면 인증 끝.'
-      : isMine(t) ? '사진을 새로 올리면 점령 시간이 갱신돼요.'
-        : '이 자리에서 줍깅 인증을 하면 땅이 내 것으로 넘어와요.';
+      ? '지금 카메라로 주운 쓰레기를 찍으면 인증 끝.'
+      : isMine(t) ? '지금 카메라로 다시 찍으면 점령 시간이 갱신돼요.'
+        : '이 자리에서 지금 찍은 사진이면 땅이 내 것으로 넘어와요.';
     $('#claimTarget').textContent = coordText(cell) + ' · 약 100m 칸' +
       (gate.dist != null ? ' · 지금 ' + metersText(gate.dist) + ' 거리' : '');
     $('#memoInput').value = '';
@@ -875,70 +1182,221 @@
     $('#claimModal').hidden = false;
     document.body.style.overflow = 'hidden';
     closeSheet();
+    startCamera(); // 앨범 선택 없이 바로 실시간 카메라
+  }
+
+  /* ─────────── 실시간 카메라 (getUserMedia) ─────────── */
+  // 앨범·파일 선택 경로는 두지 않는다: 인증은 "지금 이 순간 찍은 한 장"만.
+  const CAM_MAX_SIDE = 720;
+  const CAM = { stream: null, state: 'idle' }; // idle | starting | live | captured | blocked
+
+  function camSupported() {
+    return Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+
+  function stopCamera() {
+    if (CAM.stream) {
+      try { CAM.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* 무시 */ }
+      CAM.stream = null;
+    }
+    const v = $('#camVideo');
+    if (v) {
+      try { v.pause(); } catch (e) { /* 무시 */ }
+      try { v.srcObject = null; } catch (e) { /* 무시 */ }
+    }
+    if (CAM.state === 'live' || CAM.state === 'starting') CAM.state = 'idle';
+  }
+
+  function showCamBlocked(title, desc) {
+    stopCamera();
+    CAM.state = 'blocked';
+    $('#camStage').hidden = true;
+    $('#camLoading').hidden = true;
+    $('#camTip').hidden = true;
+    $('#camBlocked').hidden = false;
+    $('#camBlockedTitle').textContent = title;
+    $('#camBlockedDesc').textContent = desc;
+    const shoot = $('#camShoot');
+    if (shoot) { shoot.hidden = false; shoot.disabled = true; }
+    const retake = $('#photoRetake');
+    if (retake) retake.hidden = true;
+    setCamSlot('blocked');
+  }
+
+  // 촬영 버튼 영역: 촬영 가능 / 카메라 오류 / 촬영 완료
+  function setCamSlot(kind) {
+    const shoot = $('#camShoot');
+    const retake = $('#photoRetake');
+    if (shoot) {
+      shoot.hidden = kind === 'captured';
+      shoot.disabled = kind !== 'live';
+    }
+    if (retake) retake.hidden = kind !== 'captured';
+  }
+
+  async function startCamera() {
+    if (!camSupported()) {
+      showCamBlocked(
+        '이 브라우저는 카메라를 못 열어요',
+        '크롬·사파리 최신 버전에서 https 주소로 열면 바로 찍을 수 있어요. 앨범 사진으로는 인증할 수 없어요.'
+      );
+      return;
+    }
+    stopCamera();
+    CAM.state = 'starting';
+    $('#camBlocked').hidden = true;
+    $('#camTip').hidden = true;
+    $('#camStage').hidden = false;
+    $('#camLoading').hidden = false;
+    const preview = $('#photoPreview');
+    if (preview) { preview.hidden = true; preview.removeAttribute('src'); }
+    const stamp = $('#camStamp');
+    if (stamp) stamp.hidden = true;
+    setCamSlot('starting');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false
+      });
+      CAM.stream = stream;
+      const v = $('#camVideo');
+      v.srcObject = stream;
+      v.muted = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('autoplay', '');
+      try { await v.play(); } catch (e) { /* 자동재생이 막혀도 프레임은 잡힌다 */ }
+      CAM.state = 'live';
+      $('#camLoading').hidden = true;
+      setCamSlot('live');
+    } catch (err) {
+      const name = (err && err.name) || '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        showCamBlocked(
+          '카메라 권한이 꺼져 있어요',
+          '주소창의 자물쇠(ⓘ) → 카메라 → 허용으로 바꾸고 아래 버튼을 눌러 주세요. 앨범 사진으로는 인증할 수 없어요.'
+        );
+      } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+        showCamBlocked(
+          '카메라를 찾지 못했어요',
+          '기기 카메라가 없거나 다른 앱이 쓰고 있어요. 카메라 앱을 닫고 아래 버튼으로 다시 열어 주세요.'
+        );
+      } else if (name === 'NotReadableError') {
+        showCamBlocked(
+          '카메라가 다른 앱에서 쓰이고 있어요',
+          '카메라·영상통화 앱을 닫고 아래 버튼으로 다시 열어 주세요.'
+        );
+      } else {
+        showCamBlocked(
+          '카메라를 열 수 없어요',
+          'https 주소인지 확인하고 잠시 뒤 아래 버튼으로 다시 열어 주세요. 앨범 사진 인증은 지원하지 않아요.'
+        );
+      }
+    }
+  }
+
+  // 촬영 시각·좌표를 사진 위에 작게 박아 재사용을 어렵게 한다
+  function camStampText() {
+    const d = new Date();
+    const pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    const day = d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    if (!state.myLoc) return day;
+    return day + ' · ' + state.myLoc.lat.toFixed(4) + ', ' + state.myLoc.lng.toFixed(4);
+  }
+
+  // 현재 카메라 프레임을 720px JPEG으로 담는다(촬영 후 카메라는 바로 해제)
+  function captureFrame() {
+    const v = $('#camVideo');
+    if (!v || !v.videoWidth) {
+      toast('카메라 화면이 아직 준비되지 않았어요. 잠시 뒤 다시 눌러 주세요');
+      return false;
+    }
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    const scale = Math.min(1, CAM_MAX_SIDE / Math.max(vw, vh));
+    const canvas = $('#camCanvas') || document.createElement('canvas');
+    canvas.width = Math.round(vw * scale);
+    canvas.height = Math.round(vh * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+
+    state.pendingPhoto = dataUrl;
+    CAM.state = 'captured';
+    stopCamera(); // 촬영 완료 → 카메라 해제
+
+    const preview = $('#photoPreview');
+    preview.src = dataUrl;
+    preview.hidden = false;
+    $('#camLoading').hidden = true;
+    const stamp = $('#camStamp');
+    if (stamp) { stamp.textContent = camStampText(); stamp.hidden = false; }
+    setCamSlot('captured');
+    updateSubmitState();
+    return true;
+  }
+
+  // 다시 찍기 → 스트림을 새로 열어 재촬영
+  function retakePhoto() {
+    state.pendingPhoto = '';
+    const preview = $('#photoPreview');
+    if (preview) { preview.hidden = true; preview.removeAttribute('src'); }
+    const stamp = $('#camStamp');
+    if (stamp) stamp.hidden = true;
+    updateSubmitState();
+    startCamera();
   }
 
   function resetPhotoUI() {
     state.pendingPhoto = '';
-    $('#photoPreview').hidden = true;
-    $('#photoPreview').removeAttribute('src');
-    $('#photoEmpty').hidden = false;
-    $('#photoRetake').hidden = true;
-    $('#photoDrop').classList.remove('is-filled');
-    $('#photoInput').value = '';
+    CAM.state = 'idle';
+    const preview = $('#photoPreview');
+    if (preview) { preview.hidden = true; preview.removeAttribute('src'); }
+    $('#camBlocked').hidden = true;
+    $('#camStage').hidden = false;
+    $('#camLoading').hidden = true;
+    $('#camTip').hidden = false;
+    const stamp = $('#camStamp');
+    if (stamp) stamp.hidden = true;
+    setCamSlot('starting');
     updateSubmitState();
   }
 
   function updateSubmitState() {
     const btn = $('#claimSubmit');
-    if (state.pendingPhoto) {
+    const note = $('#claimCd');
+    const wait = userCooldown();
+    if (note) {
+      if (wait > 0) {
+        note.hidden = false;
+        note.textContent = '⏳ 연속 인증 방지 · ' + cdText(wait) + ' 뒤에 다시 인증할 수 있어요';
+      } else {
+        note.hidden = true;
+      }
+    }
+    if (state.pendingPhoto && wait <= 0) {
       btn.disabled = false;
       const t = state.turfs.get(state.pendingKey);
       btn.textContent = !t ? '인증하고 땅 차지하기' : isMine(t) ? '인증하고 다시 다지기' : '인증하고 뺏어오기';
+    } else if (state.pendingPhoto) {
+      btn.disabled = true;
+      btn.textContent = '⏳ ' + cdText(wait) + ' 뒤 다시 인증';
     } else {
       btn.disabled = true;
-      btn.textContent = '사진을 넣으면 인증할 수 있어요';
+      btn.textContent = '촬영하면 인증할 수 있어요';
     }
   }
 
   function closeClaim() {
+    stopCamera(); // 모달을 닫으면 카메라를 반드시 끈다
+    CAM.state = 'idle';
     $('#claimModal').hidden = true;
     document.body.style.overflow = '';
     state.pendingKey = null;
     state.pendingPhoto = '';
-  }
-
-  /* ─────────── 사진 압축 ─────────── */
-  function compressImage(file) {
-    return new Promise(function (resolve, reject) {
-      const maxSide = 720;
-
-      function draw(source, width, height, revoke) {
-        const scale = Math.min(1, maxSide / Math.max(width, height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(width * scale);
-        canvas.height = Math.round(height * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-        if (revoke) revoke();
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
-      }
-
-      if (window.createImageBitmap) {
-        createImageBitmap(file, { imageOrientation: 'from-image' })
-          .then(function (bmp) { draw(bmp, bmp.width, bmp.height, null); })
-          .catch(function () { fallback(); });
-      } else {
-        fallback();
-      }
-
-      function fallback() {
-        const url = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = function () { draw(img, img.naturalWidth, img.naturalHeight, function () { URL.revokeObjectURL(url); }); };
-        img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('이미지를 읽지 못했어요')); };
-        img.src = url;
-      }
-    });
+    const preview = $('#photoPreview');
+    if (preview) { preview.hidden = true; preview.removeAttribute('src'); }
   }
 
   /* ─────────── 인증 저장 ─────────── */
@@ -984,6 +1442,7 @@
     state.turfs.set(cell.key, turf);
     state.claims.unshift(claim);
     state.claims = state.claims.slice(0, 80);
+    markClaimTime(nowIso); // 개인 연속 인증 쿨타임 기준
     if (!LIVE) Local.write();
 
     renderTurfs();
@@ -1006,6 +1465,20 @@
     const key = state.pendingKey;
     const cell = cellFromKey(key);
     const label = btn.textContent;
+
+    // 저장 직전 쿨타임을 한 번 더 본다(모달을 열어둔 사이 시간이 흐를 수 있다)
+    const cdNow = cellCooldown(key);
+    if (cdNow.remainMs > 0) {
+      toast(cdLineText(cdNow));
+      return;
+    }
+    const waitNow = userCooldown();
+    if (waitNow > 0) {
+      updateSubmitState();
+      toast('⏳ 연속 인증 방지 · ' + cdText(waitNow) + ' 뒤 다시 인증할 수 있어요');
+      return;
+    }
+
     btn.disabled = true;
     btn.textContent = '위치 확인 중…';
 
@@ -1018,10 +1491,13 @@
       }
       return;
     }
+    btn.disabled = true;
     btn.textContent = '인증하는 중…';
+    claimSaving = true;
 
     try {
       const result = await commitClaim(cell, state.pendingPhoto, $('#memoInput').value.trim());
+      claimSaving = false;
       closeClaim();
       map.flyTo([cell.lat, cell.lng], Math.max(map.getZoom(), 17), { duration: .5 });
       flashCell(key);
@@ -1034,6 +1510,7 @@
       }
     } catch (err) {
       toast('저장에 실패했어요. 연결을 확인하고 다시 시도해 주세요.');
+      claimSaving = false;
       btn.disabled = false;
       btn.textContent = label;
     }
@@ -1469,6 +1946,11 @@
     $('#quickClaim').addEventListener('click', async function () {
       if (requireLogin('인증을 올리려면 Google 로그인이 필요해요.')) return;
       if (!state.nick) { openNick(); return; }
+      const wait = userCooldown();
+      if (wait > 0) {
+        toast('⏳ 연속 인증 방지 · ' + cdText(wait) + ' 뒤 다시 인증할 수 있어요');
+        return;
+      }
       // 내 GPS 위치의 칸을 바로 집는다 — 위치가 없으면 먼저 받아온다
       const loc = await ensureLocation();
       if (!loc) return;
@@ -1478,27 +1960,13 @@
     $('#sheetScrim').addEventListener('click', closeSheet);
     $('#sheetGrip').addEventListener('click', closeSheet);
 
-    $('#photoInput').addEventListener('change', async function (e) {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      if (!/^image\//.test(file.type)) { toast('이미지 파일만 올릴 수 있어요'); return; }
-      try {
-        $('#photoDrop').classList.add('is-busy');
-        const dataUrl = await compressImage(file);
-        state.pendingPhoto = dataUrl;
-        const img = $('#photoPreview');
-        img.src = dataUrl;
-        img.hidden = false;
-        $('#photoEmpty').hidden = true;
-        $('#photoRetake').hidden = false;
-        $('#photoDrop').classList.add('is-filled');
-        updateSubmitState();
-      } catch (err) {
-        toast('사진을 불러오지 못했어요. 다른 사진으로 해보세요.');
-      } finally {
-        $('#photoDrop').classList.remove('is-busy');
-      }
+    // 실시간 카메라: 촬영 · 다시 찍기 · 권한 거부 후 재시도
+    $('#camShoot').addEventListener('click', function () {
+      if (CAM.state !== 'live') return;
+      captureFrame();
     });
+    $('#photoRetake').addEventListener('click', retakePhoto);
+    $('#camReopen').addEventListener('click', function () { startCamera(); });
 
     $('#memoInput').addEventListener('input', function (e) {
       $('#memoCount').textContent = e.target.value.length;
@@ -1544,6 +2012,12 @@
 
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && LIVE) refreshFromRemote();
+      // 화면을 벗어나면 카메라를 끄고, 촬영 전 상태로 돌아오면 다시 연다
+      if (document.hidden) {
+        if (!$('#claimModal').hidden) stopCamera();
+      } else if (!$('#claimModal').hidden && !state.pendingPhoto) {
+        startCamera();
+      }
     });
 
     // Google 로그인 화면에서 뒤로가기로 돌아오면 페이지가 떠나기 전 상태 그대로 얼어 있다.
@@ -1606,6 +2080,7 @@
   async function init() {
     initMap();
     bindEvents();
+    startCooldownTicker();
     registerServiceWorker();
 
     if (LIVE) {

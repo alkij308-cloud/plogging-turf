@@ -6,6 +6,8 @@ QuickJS로 app.js를 그대로 실행하되 DOM만 가짜로 세워 두고,
   2) 라이브 모드에서 turfs/claims PATCH가 올바른 필터로 나가는지
   3) 세션이 없거나 같은 이름이면 서버 요청 없이 화면만 바뀌는지
   4) 로그인 버튼 잠금 해제(resetLoginButtons)가 되는지
+  5) 연속 인증 쿨타임(방어 30분·뻏기 5분·개인 60초)과 남은 시간 문구가 맞는지
+  6) 허위 인증 신고가 저장·중복 차단되고 피드에서 흐려지는지
 를 확인한다. 저장소 파일은 건드리지 않고 메모리에서만 __T 훅을 덧붙인다.
 
     python3 tools/test-app-logic.py
@@ -29,6 +31,21 @@ HOOK = """
     isMine: isMine,
     myStats: myStats,
     updateAuthUI: updateAuthUI,
+    cellCooldown: cellCooldown,
+    cellCooldownLabel: cellCooldownLabel,
+    cdText: cdText,
+    userCooldown: userCooldown,
+    markClaimTime: markClaimTime,
+    reportStore: reportStore,
+    reportIdFor: reportIdFor,
+    isReported: isReported,
+    submitReport: submitReport,
+    renderPanel: renderPanel,
+    openClaim: openClaim,
+    captureFrame: captureFrame,
+    retakePhoto: retakePhoto,
+    closeClaim: closeClaim,
+    camState: function () { return CAM.state; },
     tone: function (key) { return colorFor(state.turfs.get(key).owner); }
   };
 """
@@ -204,9 +221,196 @@ globalThis.__testPromise = (async function () {
   T.recoverAfterReturn(false);
   check('복구 함수가 예외 없이 동작', true);
 
+  /* ───── 연속 인증 쿨타임 ───── */
+  var now = Date.now();
+  function ago(ms) { return new Date(now - ms).toISOString(); }
+  // 앞선 닉네임 변경이 예약한 refreshFromRemote가 나중에 state를 덮어쓰지 않게 먼저 비운다
+  for (var settle = 0; settle < 20; settle++) await Promise.resolve();
+  T.state.nick = '나';
+  T.state.user = { id: 'u1' };
+  T.state.claims = [];
+  T.state.turfs = new Map([
+    ['1:1', { key: '1:1', lat: 0, lng: 0, owner: '나', claimedAt: ago(6 * 60000), count: 1 }],
+    ['1:2', { key: '1:2', lat: 0, lng: 0, owner: '나', claimedAt: ago(40 * 60000), count: 2 }],
+    ['1:3', { key: '1:3', lat: 0, lng: 0, owner: '남', claimedAt: ago(2 * 60000), count: 1 }],
+    ['1:4', { key: '1:4', lat: 0, lng: 0, owner: '남', claimedAt: ago(9 * 60000), count: 1 }]
+  ]);
+
+  var cdMine = T.cellCooldown('1:1');
+  check('내 땅 6분 전 → 방어 쿨타임 남음',
+    cdMine.action === 'defend' && cdMine.remainMs > 23 * 60000 && cdMine.remainMs <= 24 * 60000,
+    JSON.stringify(cdMine));
+  check('방어 쿨타임 문구',
+    T.cellCooldownLabel(cdMine).indexOf('뒤 다시 방어 가능') > 0, T.cellCooldownLabel(cdMine));
+  check('내 땅 40분 전 → 바로 방어 가능', T.cellCooldown('1:2').remainMs === 0,
+    JSON.stringify(T.cellCooldown('1:2')));
+
+  var cdOther = T.cellCooldown('1:3');
+  check('남의 땅 2분 전 → 뺏기 5분 보호',
+    cdOther.action === 'steal' && Math.abs(cdOther.remainMs - 3 * 60000) <= 2000,
+    JSON.stringify(cdOther));
+  check('뺏기 쿨타임 문구',
+    T.cellCooldownLabel(cdOther).indexOf('뒤 다시 뺏기 가능') > 0, T.cellCooldownLabel(cdOther));
+  check('남의 땅 9분 전 → 바로 뺏기 가능', T.cellCooldown('1:4').remainMs === 0,
+    JSON.stringify(T.cellCooldown('1:4')));
+  check('빈 땅은 쿨타임 없음', T.cellCooldown('9:9').remainMs === 0 && T.cellCooldown('9:9').action === 'claim');
+
+  check('cdText 24분', T.cdText(24 * 60000) === '24분', T.cdText(24 * 60000));
+  check('cdText 4분 30초', T.cdText(4 * 60000 + 30000) === '4분 30초', T.cdText(4 * 60000 + 30000));
+  check('cdText 45초', T.cdText(45000) === '45초', T.cdText(45000));
+
+  /* 개인 연속 인증 쿨타임(60초) */
+  localStorage.setItem('jubgging.turf.lastclaim.v1.u1', ago(20000));
+  var wait = T.userCooldown();
+  check('인증 20초 뒤 → 약 40초 남음', wait > 38000 && wait <= 40000, String(wait));
+  localStorage.setItem('jubgging.turf.lastclaim.v1.u1', ago(70000));
+  check('인증 70초 뒤 → 통과', T.userCooldown() === 0, String(T.userCooldown()));
+  T.markClaimTime(ago(5000));
+  check('인증 시각 기록', T.userCooldown() > 54000, String(T.userCooldown()));
+  localStorage.setItem('jubgging.turf.lastclaim.v1.u1', ago(70000));
+
+  /* ───── 허위 인증 신고 ───── */
+  T.state.claims = [
+    { id: 'c1', turfKey: '1:3', nick: '남', action: 'steal', memo: '', photo: '', createdAt: ago(120000) },
+    { id: 'c2', turfKey: '1:4', nick: '나', action: 'claim', memo: '', photo: '', createdAt: ago(600000) },
+    { id: 'c3', turfKey: '1:4', nick: '다른이', action: 'defend', memo: '', photo: '', createdAt: ago(300000) }
+  ];
+  var ok1 = await T.submitReport({ id: 'c1', turfKey: '1:3', nick: '남', createdAt: T.state.claims[0].createdAt, action: 'steal' });
+  check('신고 저장', ok1 === true);
+  check('신고 목록 1건', T.reportStore().length === 1, T.reportStore().length + '건');
+  check('신고된 인증 인식', T.isReported({ id: 'c1' }) === true);
+  check('신고 안 한 인증은 그대로', T.isReported({ id: 'c9' }) === false);
+  var ok2 = await T.submitReport({ id: 'c1', turfKey: '1:3', nick: '남', createdAt: T.state.claims[0].createdAt, action: 'steal' });
+  check('같은 인증 중복 신고 막음', ok2 === false && T.reportStore().length === 1, T.reportStore().length + '건');
+  var ok3 = await T.submitReport({ id: 'c2', turfKey: '1:4', nick: '나', createdAt: T.state.claims[1].createdAt, action: 'claim' });
+  check('내 인증은 신고 불가', ok3 === false && T.reportStore().length === 1);
+  check('신고 식별자에 서버 id 사용', T.reportIdFor({ id: 'c1' }) === 'c:c1', T.reportIdFor({ id: 'c1' }));
+
+  /* 피드 렌더: 신고 버튼 · 흐림 · 보기 토글 */
+  T.state.tab = 'feed';
+  T.renderPanel();
+  var html = el('#dockPanel').innerHTML;
+  check('피드에 신고 버튼', html.indexOf('report-btn') > 0);
+  check('신고된 인증은 흐리게', html.indexOf('feed-main is-blurred') > 0);
+  check('가려진 안내 문구', html.indexOf('신고로 가려진 인증') > 0);
+  check('보기 토글 버튼', html.indexOf('veil-toggle') > 0);
+  check('신고 안 된 남의 인증에만 신고 버튼', (html.match(/data-idx=/g) || []).length === 1,
+    String((html.match(/data-idx=/g) || []).length));
+  check('신고 건수 표시', html.indexOf('신고 1건 가림') > 0);
+
+  T.state.revealedReports.add('c:c1');
+  T.renderPanel();
+  var html2 = el('#dockPanel').innerHTML;
+  check('보기를 누르면 흐림 해제', html2.indexOf('is-blurred') < 0, html2.indexOf('is-blurred'));
+  check('가리기 버튼으로 바뀜', html2.indexOf('가리기') > 0);
+  T.state.revealedReports.clear();
+
+  /* ───── 실시간 카메라(가짜 카메라·가짜 위치로 흐름만 검증) ───── */
+  var cam = { stopped: 0, fail: false, asked: 0 };
+  navigator.mediaDevices = {
+    getUserMedia: function () {
+      cam.asked++;
+      if (cam.fail) {
+        var err = new Error('denied');
+        err.name = 'NotAllowedError';
+        return Promise.reject(err);
+      }
+      return Promise.resolve({
+        getTracks: function () { return [{ stop: function () { cam.stopped++; } }]; }
+      });
+    }
+  };
+  var vEl = el('#camVideo');
+  vEl.videoWidth = 1280;
+  vEl.videoHeight = 960;
+  vEl.play = function () { return Promise.resolve(); };
+  vEl.pause = function () {};
+  var cvs = el('#camCanvas');
+  cvs.getContext = function () { return { drawImage: function () {} }; };
+  cvs.toDataURL = function () { return 'data:image/jpeg;base64,CAM'; };
+
+  T.state.user = { id: 'u1' };
+  T.state.nick = '나';
+  T.state.myLoc = { lat: 0.0015, lng: 0.0025 }; // '1:2' 칸 중심 바로 위(반경 안)
+  T.state.myLocAt = Date.now();
+  T.state.pendingKey = null;
+  el('#claimModal').hidden = true;
+
+  /* 내 땅(40분 전) → 쿨타임 통과 → 카메라 열림 */
+  await T.openClaim('1:2');
+  for (var camTick = 0; camTick < 8; camTick++) await Promise.resolve();
+  check('카메라 요청함', cam.asked === 1, String(cam.asked));
+  check('모달 열림', el('#claimModal').hidden === false);
+  check('카메라 상태 live', T.camState() === 'live', T.camState());
+  check('촬영 버튼 활성화', el('#camShoot').disabled === false);
+
+  /* 촬영 → 720px JPEG 저장, 카메라 해제 */
+  var shot = T.captureFrame();
+  check('촬영 성공', shot === true);
+  check('사진 저장', T.state.pendingPhoto === 'data:image/jpeg;base64,CAM', T.state.pendingPhoto);
+  check('촬영 후 카메라 해제', cam.stopped === 1 && T.camState() === 'captured',
+    'stopped=' + cam.stopped + ' state=' + T.camState());
+  check('촬영 후 다시 찍기 보임', el('#photoRetake').hidden === false);
+  check('촬영 후 인증 버튼 활성화', el('#claimSubmit').disabled === false, el('#claimSubmit').textContent);
+  check('촬영 시각·좌표 스탬프', String(el('#camStamp').textContent).indexOf('0.0015') > 0, String(el('#camStamp').textContent));
+
+  /* 다시 찍기 → 스트림 재개 */
+  T.retakePhoto();
+  for (var rTick = 0; rTick < 8; rTick++) await Promise.resolve();
+  check('다시 찍기 → 카메라 재개', cam.asked === 2 && T.camState() === 'live', cam.asked + '/' + T.camState());
+  check('다시 찍기 → 사진 비움', T.state.pendingPhoto === '');
+
+  /* 모달을 닫으면 카메라 해제 */
+  T.closeClaim();
+  check('닫을 때 카메라 해제', cam.stopped === 2 && T.camState() === 'idle',
+    'stopped=' + cam.stopped + ' state=' + T.camState());
+
+  /* 권한 거부 → 갤러리 우회 없이 안내 + 다시 열기 버튼 */
+  cam.fail = true;
+  T.state.myLoc = { lat: 0.0015, lng: 0.0045 }; // '1:4' 칸 안
+  T.state.myLocAt = Date.now();
+  await T.openClaim('1:4');
+  for (var bTick = 0; bTick < 8; bTick++) await Promise.resolve();
+  check('권한 거부 상태', T.camState() === 'blocked', T.camState());
+  check('권한 안내 표시', el('#camBlocked').hidden === false);
+  check('권한 안내 문구', String(el('#camBlockedTitle').textContent).indexOf('권한') > 0,
+    String(el('#camBlockedTitle').textContent));
+  check('카메라 다시 열기 버튼 존재', true); // 마크업 자체는 아래 HTML 검사에서 확인
+  check('권한 거부 시 촬영 불가', el('#camShoot').disabled === true);
+  T.closeClaim();
+  cam.fail = false;
+
+  /* 쿨타임 중인 칸은 카메라를 아예 열지 않는다 */
+  var askedBefore = cam.asked;
+  el('#claimModal').hidden = true;
+  await T.openClaim('1:1');
+  for (var cTick = 0; cTick < 8; cTick++) await Promise.resolve();
+  check('쿨타임 칸은 카메라 안 열림', cam.asked === askedBefore && el('#claimModal').hidden === true,
+    'asked=' + cam.asked + ' modalHidden=' + el('#claimModal').hidden);
+
   globalThis.__done = true;
 })();
 """
+
+
+def check_html():
+    """index.html 마크업 검사: 앨범 업로드 경로가 없고 카메라 UI 요소가 있는지"""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    out = []
+
+    def check(name, cond, detail=""):
+        out.append(("PASS " if cond else "FAIL ") + name + ((" — " + detail) if detail else ""))
+
+    check("앨범·파일 선택 입력 없음(type=file)", 'type="file"' not in html)
+    check("라이브 카메라 video 태그", 'id="camVideo"' in html)
+    video_ok = 'playsinline' in html and 'autoplay' in html and 'muted' in html
+    check("video 속성(playsinline·autoplay·muted)", video_ok)
+    check("촬영 버튼(촬영하기)", 'id="camShoot"' in html and "촬영하기" in html)
+    check("다시 찍기 버튼", 'id="photoRetake"' in html and "다시 찍기" in html)
+    reopen = 'id="camReopen"' in html and "카메라 다시 열기" in html
+    check("권한 거부 시 카메라 다시 열기 버튼", reopen)
+    check("쿨타임 안내 요소", 'id="claimCd"' in html)
+    return out
 
 
 def main():
@@ -219,10 +423,13 @@ def main():
             break
     lines = ctx.eval("__results.join('\\n')")
     done = ctx.eval("__done")
-    print(lines)
-    failed = [l for l in str(lines).splitlines() if l.startswith("FAIL")]
+    html_lines = check_html()
+    text = str(lines) + ("\n" + "\n".join(html_lines) if html_lines else "")
+    print(text)
+    all_lines = text.splitlines()
+    failed = [l for l in all_lines if l.startswith("FAIL")]
     print("")
-    print("요약: %d개 중 %d개 실패 (테스트 완료=%s)" % (len(str(lines).splitlines()), len(failed), done))
+    print("요약: %d개 중 %d개 실패 (테스트 완료=%s)" % (len(all_lines), len(failed), done))
     return 1 if failed or not done else 0
 
 

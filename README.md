@@ -133,8 +133,19 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
 - **빈 땅**: 점선 없이 빈 상태 → 탭하면 "이 땅 점령하기"
 - **남의 땅**: 주인 색으로 칠해짐 → 탭하면 주인 닉네임 · 점령 시각 · 인증 사진 · 메모가 뜨고 "뺏기"
 - **내 땅**: 민트색 → "한 번 더 인증하기"로 점령 시간 갱신(방어)
-- **인증**: 사진 필수(720px JPEG로 자동 축소) + 40자 메모 선택 → 저장되면
-  "○○님의 땅을 뺏었습니다!" 연출과 함께 지도가 다시 칠해진다
+- **인증**: **실시간 인앱 카메라 필수** — 인증 모달에서 후면 카메라(`getUserMedia`)가 바로 열리고
+  `촬영하기`로 지금 화면을 720px JPEG로 담는다(촬영 시각·좌표가 사진 위에 작게 박힌다).
+  **앨범·파일 선택 경로는 없다**(`<input type=file>` 없음). `다시 찍기`는 스트림을 새로 열고,
+  모달을 닫거나 촬영이 끝나면 `getTracks().stop()`으로 카메라를 반드시 끈다.
+  권한이 거부되거나 카메라가 없으면 갤러리로 우회하지 않고 안내 + `카메라 다시 열기` 버튼을 보여준다.
+  촬영 후 40자 메모 선택 → 저장되면 "○○님의 땅을 뺏었습니다!" 연출과 함께 지도가 다시 칠해진다
+- **연속 인증 쿨타임**: 같은 칸 도배를 막는다 — 내 땅 재방어 30분(`DEFEND_COOLDOWN_MS`),
+  방금 점령된 남의 땅 뺏기 5분(`STEAL_COOLDOWN_MS`), 개인 연속 인증 60초(`USER_COOLDOWN_MS`).
+  바텀시트·인증 버튼에 "24분 뒤 다시 방어 가능"처럼 남은 시간이 1초 단위로 표시되고, 그동안 인증은 막힌다
+- **신고**: 피드 카드와 남의 땅 상세에 `🚩 신고`(두 번 눌러 확인). 신고한 인증은 내 화면에서
+  바로 블러 처리되고 `보기` 토글로만 펼 수 있다. 중복 신고는 막힌다.
+  `claims.action` CHECK 제약을 건드리지 않으려고 신고는 기기(localStorage)에 쌓고,
+  `supabase_reports.sql`을 적용한 뒤 `config.js` → `SERVER_REPORTS: true`로 켜면 서버에도 남는다
 - **GPS 반경 150m**: 내 위치에서 **150m 안에 있는 칸만** 점령·뺏기·방어할 수 있다
   (`config.js` → `MAX_CLAIM_DIST_M`). 내 위치가 잡히면 지도에 **파란 점선 원**으로 점령 가능 범위가 그려지고,
   바텀시트·인증 모달에 현재 거리가 표시된다. 위치 권한이 없으면 안내 토스트와 함께 인증이 막힌다
@@ -148,6 +159,8 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
 | 바꾸고 싶은 것 | 위치 |
 |---|---|
 | 땅 크기(칸이 너무 작다/크다) | `config.js` → `GRID_DEG` (0.002면 약 2배) |
+| 쿨타임(방어 30분·뺏기 5분·개인 60초) | `config.js` → `DEFEND_COOLDOWN_MS`, `STEAL_COOLDOWN_MS`, `USER_COOLDOWN_MS` |
+| 신고를 서버에도 남기기 | `supabase_reports.sql` 실행 후 `config.js` → `SERVER_REPORTS: true` |
 | 점령 가능 거리(GPS 반경) | `config.js` → `MAX_CLAIM_DIST_M` (기본 150m) |
 | 기본 위치 | `config.js` → `DEFAULT_CENTER` |
 | 내 땅 색 / 남의 땅 색 | `app.js` → `MY_COLOR`, `OTHER_COLORS` |
@@ -163,5 +176,8 @@ GitHub 저장소 → **Settings → Pages → Source: Deploy from a branch → m
   근본 해결은 `turfs`/`claims`에 `user_id`(auth.uid()) 컬럼을 두는 것.
 - 위치 위조(개발자 도구)로 멀리서도 점령 가능 → 인증 시 `geolocation` 좌표를 서버에서 검증하는 Edge Function 필요
   (지금의 150m 제한은 브라우저에서만 검사하는 클라이언트 규칙이다)
+- **쿨타임은 브라우저에서만 검사**한다 → 개발자 도구로 우회 가능. 서버(RPC/트리거)에서 `claimed_at`을 보고 막아야 확실하다
+- **신고**는 기본이 기기 저장(localStorage)이라 다른 사람 화면에는 바로 반영되지 않는다.
+  서버 반영·검토는 `supabase_reports.sql`(reports 테이블) + 운영자 확인 절차가 필요하다
 - 사진을 DB에 data URL로 저장(칸당 60~90KB) → 사용자가 늘면 Storage 버킷으로 옮기는 게 좋다
 - 땅 유지 기간(예: 7일 지나면 빈 땅으로) 규칙은 아직 없음 → `claimed_at` 기준 크론으로 정리 가능

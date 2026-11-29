@@ -12,7 +12,7 @@
  *       POST·PATCH 같은 쓰기는 손대지 않는다.
  */
 
-const CACHE = 'jubgging-shell-v2'; // 다크 HUD·네온 맵 배포: 예전 셸 캐시를 버리고 새 CSS/JS를 받게 한다
+const CACHE = 'jubgging-shell-v3'; // 실시간 카메라·쿨타임·신고 도입: 예전 셸 캐시를 버리고 새 CSS/JS를 받게 한다
 
 /* 설치 시 미리 담아둘 앱 셸 */
 const SHELL = [

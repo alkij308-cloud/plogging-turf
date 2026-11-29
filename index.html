@@ -131,16 +131,40 @@
 
     <p class="claim-target" id="claimTarget"></p>
 
-    <label class="photo-drop" id="photoDrop">
-      <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
-      <span class="photo-empty" id="photoEmpty">
-        <span class="photo-emoji" aria-hidden="true">📷</span>
-        <strong>인증 사진 찍기</strong>
-        <em>카메라 또는 앨범에서 선택</em>
-      </span>
-      <img id="photoPreview" alt="인증 사진 미리보기" hidden>
-      <span class="photo-retake" id="photoRetake" hidden>다시 찍기</span>
-    </label>
+    <!-- 실시간 카메라 인증: 앨범·파일 선택 없이 지금 찍은 한 장만 인정 -->
+    <div class="cam" id="camPanel">
+      <div class="cam-stage" id="camStage">
+        <video id="camVideo" playsinline autoplay muted aria-label="실시간 카메라 화면"></video>
+        <span class="cam-reticle" aria-hidden="true"></span>
+        <span class="cam-live" id="camLive"><i aria-hidden="true"></i>LIVE</span>
+        <img id="photoPreview" alt="촬영한 인증 사진 미리보기" hidden>
+        <span class="cam-stamp" id="camStamp" hidden></span>
+      </div>
+
+      <div class="cam-loading" id="camLoading">
+        <span class="cam-spin" aria-hidden="true"></span>
+        <em>카메라 여는 중…</em>
+      </div>
+
+      <div class="cam-blocked" id="camBlocked" hidden>
+        <span class="cam-blocked-ico" aria-hidden="true">🚫</span>
+        <strong id="camBlockedTitle">카메라를 열 수 없어요</strong>
+        <em id="camBlockedDesc">주소창의 카메라 권한을 허용해 주세요.</em>
+        <button class="cam-reopen" id="camReopen" type="button">카메라 다시 열기</button>
+      </div>
+
+      <p class="cam-tip" id="camTip">
+        <span aria-hidden="true">📷</span>앨범 선택은 없어요 · 지금 찍은 사진만 인증돼요
+      </p>
+    </div>
+    <canvas id="camCanvas" hidden></canvas>
+
+    <div class="cam-actions">
+      <button class="cam-shutter" id="camShoot" type="button" disabled>
+        <span class="cam-shutter-dot" aria-hidden="true"></span>촬영하기
+      </button>
+      <button class="cam-retake" id="photoRetake" type="button" hidden>↺ 다시 찍기</button>
+    </div>
 
     <label class="field">
       <span class="field-label">한 줄 메모 <em>선택</em></span>
@@ -148,6 +172,7 @@
       <span class="counter"><span id="memoCount">0</span>/40</span>
     </label>
 
+    <p class="cd-note" id="claimCd" hidden></p>
     <button class="btn-primary" id="claimSubmit" type="button" disabled>사진을 넣으면 인증할 수 있어요</button>
     <p class="fineprint">사진은 이 기기에서 720px로 줄여 저장돼요. 위치는 지도 표시에만 써요.</p>
   </div>

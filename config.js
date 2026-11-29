@@ -28,5 +28,18 @@ window.PLOGGING_CONFIG = {
   /* 땅 점령·뺏기·방어가 가능한 최대 거리(m).
      내 GPS 위치에서 이 거리 안에 있는 칸만 차지할 수 있고,
      지도에는 이 반경이 점선 원으로 표시됩니다. */
-  MAX_CLAIM_DIST_M: 150
+  MAX_CLAIM_DIST_M: 150,
+
+  /* 연속 인증 쿨타임(ms)
+     DEFEND_COOLDOWN_MS: 내 땅을 다시 방어 인증하는 최소 간격 (기본 30분)
+     STEAL_COOLDOWN_MS : 다른 사람이 방금 점령한 땅을 뻏는 최소 대기 (기본 5분)
+     USER_COOLDOWN_MS  : 내가 인증한 뒤 다음 인증까지 최소 대기 (기본 60초) */
+  DEFEND_COOLDOWN_MS: 30 * 60 * 1000,
+  STEAL_COOLDOWN_MS: 5 * 60 * 1000,
+  USER_COOLDOWN_MS: 60 * 1000,
+
+  /* 신고를 이 기기뿐 아니라 서버(reports 테이블)에도 남기기.
+     Supabase SQL Editor에서 supabase_reports.sql을 한 번 실행한 뒤 true로 바꾸세요.
+     false여도 신고한 인증은 이 기기에서 바로 가려집니다. */
+  SERVER_REPORTS: false
 };
