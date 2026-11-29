@@ -2045,7 +2045,7 @@
       // 화면을 벗어나면 카메라를 끄고, 촬영 전 상태로 돌아오면 다시 연다
       if (document.hidden) {
         if (!$('#claimModal').hidden) stopCamera();
-      } else if (!$('#claimModal').hidden && !state.pendingPhoto) {
+      } else if (!$('#claimModal').hidden && !state.pendingPhoto && CAM.state !== 'blocked') {
         startCamera();
       }
     });
