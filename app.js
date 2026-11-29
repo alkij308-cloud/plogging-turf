@@ -66,7 +66,8 @@
     myLocAt: 0,
     tab: 'map',
     mapMode: 'dark', // 'dark' | 'light'
-    revealedReports: new Set() // '보기'를 눌러 이번 화면에서만 풀어본 신고 항목
+    revealedReports: new Set(), // '보기'를 눌러 이번 화면에서만 풀어본 신고 항목
+    armedReport: { id: '', until: 0 } // '한 번 더 누르면 신고' 확인 대기(피드가 다시 그려져도 유지)
   };
 
   let map, baseLayer, gridLayer, turfLayer, selectLayer, rangeLayer, rangeCircle, meMarker, pollTimer, sb = null;
@@ -257,7 +258,13 @@
     }
     const id = reportIdFor(item);
     const list = reportStore();
-    if (list.some(function (r) { return r.id === id; })) {
+    const dup = list.some(function (r) {
+      if (r.id === id) return true;
+      // 피드(서버 id)와 땅 상세(칸+닉+시각)는 식별자가 달라도 같은 인증이면 중복으로 본다
+      return Boolean(item.turfKey && item.createdAt &&
+        r.turfKey === item.turfKey && r.nick === item.nick && r.createdAt === item.createdAt);
+    });
+    if (dup) {
       toast('이미 신고한 인증이에요');
       return false;
     }
@@ -296,19 +303,23 @@
     return true;
   }
 
-  // 두 번 눌러 확인(실수 신고 방지): 첫 클릭은 문구만 바꾸고 4초 뒤 원래대로
-  function armConfirm(btn, label, run) {
-    if (!btn) return;
-    if (btn.getAttribute('data-armed') === '1') { run(); return; }
-    const prev = btn.textContent;
-    btn.setAttribute('data-armed', '1');
-    btn.classList.add('is-armed');
-    btn.textContent = label;
-    setTimeout(function () {
-      btn.setAttribute('data-armed', '0');
-      btn.classList.remove('is-armed');
-      btn.textContent = prev;
-    }, 4000);
+  // 두 번 눌러 확인(실수 신고 방지). 피드가 8초마다 다시 그려져도 확인 대기가 풀리지 않도록
+  // 대기 상태를 DOM이 아니라 state에 들고 있는다.
+  function reportArmId(item) { return 'r:' + reportIdFor(item); }
+
+  function isArmed(id) {
+    return Boolean(id) && state.armedReport.id === id && Date.now() < state.armedReport.until;
+  }
+
+  function armOrRun(item, run, rerender) {
+    const id = reportArmId(item);
+    if (isArmed(id)) {
+      state.armedReport = { id: '', until: 0 };
+      run();
+      return;
+    }
+    state.armedReport = { id: id, until: Date.now() + 5000 };
+    if (rerender) rerender();
   }
 
   // '#1FE8A6' → 'rgba(31, 232, 166, .6)' : SVG 발광 필터 색에 쓴다
@@ -852,6 +863,7 @@
           const rid = reportIdFor(c);
           const reported = isReported(c);
           const revealed = reported && state.revealedReports.has(rid);
+          const armed = isArmed(reportArmId(c));
           return '<li class="feed-row' + (reported && !revealed ? ' is-reported' : '') + '">' +
             '<div class="feed-main' + (reported && !revealed ? ' is-blurred' : '') + '">' +
               '<span class="feed-emoji">' + emoji + '</span>' +
@@ -864,7 +876,8 @@
               ? '<p class="feed-veil"><span>🚩 신고로 가려진 인증</span>' +
                 '<button class="veil-toggle" type="button" data-reveal="' + esc(rid) + '">' +
                 (revealed ? '가리기' : '보기') + '</button></p>'
-              : (mine ? '' : '<button class="report-btn" type="button" data-idx="' + i + '">🚩 신고</button>')) +
+              : (mine ? '' : '<button class="report-btn' + (armed ? ' is-armed' : '') + '" type="button" data-idx="' + i + '">' +
+                (armed ? '한 번 더 누르면 신고' : '🚩 신고') + '</button>')) +
             '</li>';
         }).join('') + '</ul>'
           : '<div class="empty-state"><span>🍃</span>아직 기록이 없어요.<br>첫 땅을 차지해보세요.</div>');
@@ -875,9 +888,8 @@
           const idx = Number(btn.getAttribute('data-idx'));
           const c = state.claims[idx];
           if (!c) return;
-          armConfirm(btn, '한 번 더 누르면 신고', function () {
-            submitReport({ id: c.id, turfKey: c.turfKey, nick: c.nick, createdAt: c.createdAt, action: c.action });
-          });
+          const item = { id: c.id, turfKey: c.turfKey, nick: c.nick, createdAt: c.createdAt, action: c.action };
+          armOrRun(item, function () { submitReport(item); }, function () { renderPanel(); });
         });
       });
       $$('.veil-toggle', panel).forEach(function (btn) {
@@ -949,6 +961,8 @@
         '<p class="cd-line" id="sheetCdLine"' + (cdLabel ? '' : ' hidden') + '>' + esc(cdLineText(cd)) + '</p>' +
         '<p class="fineprint">다시 인증하면 점령 시간이 새로워져요.</p>';
     } else {
+      const repItem = { id: '', turfKey: t.key, nick: t.owner, createdAt: t.claimedAt };
+      const repArmed = isArmed(reportArmId(repItem));
       html =
         '<p class="sheet-kicker"><span class="dot" style="background:' + colorFor(t.owner) + '"></span>남의 땅</p>' +
         '<h2 class="sheet-title">' + esc(t.owner) + ' 님의 땅</h2>' +
@@ -964,7 +978,8 @@
         (cdLabel ? ' disabled' : '') + '>' + (cdLabel || esc(t.owner) + ' 님의 땅 뺏기') + '</button></div>' +
         '<p class="cd-line" id="sheetCdLine"' + (cdLabel ? '' : ' hidden') + '>' + esc(cdLineText(cd)) + '</p>' +
         '<p class="fineprint">이 자리에서 줍깅 인증을 하면 땅이 내 것으로 넘어와요.</p>' +
-        '<button class="report-btn sheet-report" type="button" data-report-turf="1">🚩 이 인증 신고</button>';
+        '<button class="report-btn sheet-report' + (repArmed ? ' is-armed' : '') + '" type="button" data-report-turf="1">' +
+        (repArmed ? '한 번 더 누르면 신고' : '🚩 이 인증 신고') + '</button>';
     }
 
     box.innerHTML = html;
@@ -985,9 +1000,8 @@
     const repBtn = box.querySelector('[data-report-turf]');
     if (repBtn) {
       repBtn.addEventListener('click', function () {
-        armConfirm(repBtn, '한 번 더 누르면 신고', function () {
-          submitReport({ id: '', turfKey: t.key, nick: t.owner, createdAt: t.claimedAt, action: 'turf' });
-        });
+        const item = { id: '', turfKey: t.key, nick: t.owner, createdAt: t.claimedAt, action: 'turf' };
+        armOrRun(item, function () { submitReport(item); }, function () { openCell(key); });
       });
     }
 

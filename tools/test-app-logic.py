@@ -40,6 +40,9 @@ HOOK = """
     reportIdFor: reportIdFor,
     isReported: isReported,
     submitReport: submitReport,
+    armOrRun: armOrRun,
+    isArmed: isArmed,
+    reportArmId: reportArmId,
     renderPanel: renderPanel,
     openClaim: openClaim,
     captureFrame: captureFrame,
@@ -285,6 +288,14 @@ globalThis.__testPromise = (async function () {
   var ok3 = await T.submitReport({ id: 'c2', turfKey: '1:4', nick: '나', createdAt: T.state.claims[1].createdAt, action: 'claim' });
   check('내 인증은 신고 불가', ok3 === false && T.reportStore().length === 1);
   check('신고 식별자에 서버 id 사용', T.reportIdFor({ id: 'c1' }) === 'c:c1', T.reportIdFor({ id: 'c1' }));
+
+  /* 두 번 눌러 확인: 대기 상태가 피드 재렌더에도 유지되는지 */
+  var armItem = { id: '', turfKey: '1:3', nick: '남', createdAt: T.state.claims[0].createdAt };
+  var ran = 0;
+  T.armOrRun(armItem, function () { ran++; }, function () {});
+  check('첫 클릭은 확인 대기', ran === 0 && T.isArmed(T.reportArmId(armItem)) === true);
+  T.armOrRun(armItem, function () { ran++; }, function () {});
+  check('두 번째 클릭은 실행', ran === 1 && T.isArmed(T.reportArmId(armItem)) === false);
 
   /* 피드 렌더: 신고 버튼 · 흐림 · 보기 토글 */
   T.state.tab = 'feed';
