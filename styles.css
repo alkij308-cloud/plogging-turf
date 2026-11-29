@@ -66,7 +66,11 @@ img { display: block; max-width: 100%; }
   background: #07110E;
   z-index: 0;
 }
-.leaflet-tile-pane { transition: filter .3s ease; }
+.leaflet-tile-pane {
+  /* 다크 네온 맵: 밝은 OSM 타일을 CSS로 뒤집어 키 없이 다크 지도로 만든다 */
+  filter: invert(1) hue-rotate(180deg) brightness(.72) contrast(1.12) saturate(.42);
+  transition: filter .35s ease;
+}
 body.map-light .leaflet-tile-pane { filter: saturate(.92) contrast(1.02); }
 .leaflet-container { background: #07110E; font-family: inherit; }
 body.map-light #map, body.map-light .leaflet-container { background: #E8EEEA; }

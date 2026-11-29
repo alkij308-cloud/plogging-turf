@@ -27,20 +27,14 @@
   const MAP_KEY = 'jubgging.turf.basemap.v1'; // 지도 밝기 선택 저장
   const MY_COLOR = '#1FE8A6';                // 내 땅: 네온 민트
   const OTHER_COLORS = ['#FF7A54', '#FFC24B', '#AD8BFF', '#FF6FAA', '#FF9A5C', '#5C93FF', '#FF6FB5', '#B79BFF'];
-  // 다크 네온(기본) / 밝은 지도. 외부 타일은 서비스 워커가 가로채지 않고 네트워크로 보낸다.
-  const BASE_MAPS = {
-    dark: {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      subdomains: 'abcd',
-      maxZoom: 20,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-    },
-    light: {
-      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-      subdomains: 'abcd',
-      maxZoom: 20,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-    }
+  // 지도 타일: 키 없이 쓸 수 있는 OpenStreetMap 하나만 받고,
+  // 다크 네온 모드는 styles.css가 타일 팬레에 CSS 필터(invert/hue-rotate)를 걸어 어둡게 만든다.
+  // (Carto 다크 타일은 2026-11 기준 API 키 없이는 워터마크가 찍히고,
+  //  Esri 다크 캔버스는 16줌 위에 자료가 없어 기본 줌 17에서 쓸 수 없다.)
+  const TILE = {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
   };
   const SAMPLE_PHOTO = 'assets/sample-photo.jpg';
   const NICK_POOL = ['쓰레기수거왕', '줍줍마스터', '초록수집가', '봉투들고출동', '담배꽁초헌터', '골목대장', '플로깅여왕', '쓰담쓰담'];
@@ -365,13 +359,11 @@
 
   function isDarkMap() { return state.mapMode !== 'light'; }
 
-  // 다크 네온 맵 / 밝은 지도 타일 레이어를 만든다. (기본: Carto Dark Matter)
-  function createBaseLayer(mode) {
-    const cfg = BASE_MAPS[mode === 'light' ? 'light' : 'dark'];
-    return L.tileLayer(cfg.url, {
-      subdomains: cfg.subdomains,
-      maxZoom: cfg.maxZoom,
-      attribution: cfg.attribution,
+  // 지도 타일 레이어(한 번만 붙이고, 밝기 전환은 body 클래스로 CSS 필터를 켜고 끈다)
+  function createBaseLayer() {
+    return L.tileLayer(TILE.url, {
+      maxZoom: TILE.maxZoom,
+      attribution: TILE.attribution,
       crossOrigin: true
     });
   }
@@ -399,8 +391,7 @@
     updateMapThemeBtn();
 
     if (map) {
-      if (baseLayer) map.removeLayer(baseLayer);
-      baseLayer = createBaseLayer(next).addTo(map);
+      if (!baseLayer) baseLayer = createBaseLayer().addTo(map);
       if (rangeCircle) {
         const dark = next !== 'light';
         rangeCircle.setStyle({
@@ -426,7 +417,7 @@
     });
 
     state.mapMode = savedMapMode();
-    baseLayer = createBaseLayer(state.mapMode).addTo(map);
+    baseLayer = createBaseLayer().addTo(map);
     document.body.classList.toggle('map-light', !isDarkMap());
     updateMapThemeBtn();
 
