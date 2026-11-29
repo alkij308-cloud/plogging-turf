@@ -147,6 +147,16 @@
     return 'rgba(' + ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ', ' + a + ')';
   }
 
+  // 점령 칸 테두리를 밝게 띄운다 — 다크 맵 위에서 네온처럼 보이게 흰색을 섞는다
+  function brighten(hex, amount) {
+    const h = String(hex).replace('#', '');
+    const full = h.length === 3 ? h.replace(/(.)/g, '$1$1') : h;
+    const n = parseInt(full, 16) || 0;
+    const mix = function (c) { return Math.round(c + (255 - c) * amount); };
+    return '#' + [mix((n >> 16) & 255), mix((n >> 8) & 255), mix(n & 255)]
+      .map(function (c) { return (c < 16 ? '0' : '') + c.toString(16); }).join('').toUpperCase();
+  }
+
   /* ─────────── 저장소: 로컬 / Supabase ─────────── */
   const Local = {
     read: function () {
@@ -494,11 +504,11 @@
       const mine = isMine(t);
       const fill = colorFor(t.owner);
       const poly = L.polygon(cellFromKey(t.key).ring, {
-        color: dark ? (mine ? '#8BFFDC' : fill) : 'rgba(255,255,255,.94)',
-        weight: dark ? 1.7 : 1.3,
-        opacity: dark ? 0.95 : 1,
+        color: dark ? brighten(mine ? '#1FE8A6' : fill, mine ? 0.55 : 0.42) : 'rgba(255,255,255,.94)',
+        weight: dark ? 2 : 1.3,
+        opacity: 1,
         fillColor: fill,
-        fillOpacity: dark ? (mine ? 0.58 : 0.46) : (mine ? 0.78 : 0.68),
+        fillOpacity: dark ? (mine ? 0.62 : 0.54) : (mine ? 0.78 : 0.68),
         className: 'turf-poly' + (dark ? (mine ? ' is-mine' : ' is-other') : '')
       });
       poly.on('click', function (ev) {
@@ -514,7 +524,10 @@
       poly.addTo(turfLayer);
       if (glowOn) {
         const el = poly.getElement();
-        if (el) el.style.filter = 'drop-shadow(0 0 3.5px ' + hexRgba(mine ? '#1FE8A6' : fill, 0.62) + ')';
+        if (el) {
+          const glow = hexRgba(mine ? '#1FE8A6' : fill, mine ? 0.9 : 0.8);
+          el.style.filter = 'drop-shadow(0 0 2px ' + glow + ') drop-shadow(0 0 9px ' + hexRgba(mine ? '#1FE8A6' : fill, 0.5) + ')';
+        }
       }
     });
     renderSelection();
