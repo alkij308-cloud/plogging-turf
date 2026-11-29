@@ -811,13 +811,12 @@
     return ['🥇', '🥈', '🥉'][i] || (i + 1);
   }
 
-  function renderPanel() {
-    const panel = $('#dockPanel');
+  // 패널 HTML만 만든다(그리기는 renderPanel이 한 번에)
+  function panelHtml() {
     if (state.tab === 'rank') {
       const s = myStats();
       const max = Math.max(1, s.rows.length ? s.rows[0].tiles : 1);
-      panel.innerHTML =
-        '<div class="panel-head"><h2>땅 순위</h2><span>' + s.rows.length + '명 참여</span></div>' +
+      return '<div class="panel-head"><h2>땅 순위</h2><span>' + s.rows.length + '명 참여</span></div>' +
         '<ul class="rank-list">' + s.rows.map(function (r, i) {
           return '<li class="rank-row' + (r.nick === state.nick ? ' me' : '') + '" data-nick="' + esc(r.nick) + '">' +
             '<span class="rank-no">' + medal(i) + '</span>' +
@@ -827,26 +826,12 @@
             '<span class="rank-count">' + r.tiles + '<small>칸</small></span>' +
             '</li>';
         }).join('') + '</ul>';
-      $$('.rank-row', panel).forEach(function (row) {
-        row.addEventListener('click', function () {
-          const nick = row.getAttribute('data-nick');
-          const owned = Array.from(state.turfs.values()).filter(function (t) { return t.owner === nick; });
-          if (!owned.length) return;
-          const lat = owned.reduce(function (a, t) { return a + t.lat; }, 0) / owned.length;
-          const lng = owned.reduce(function (a, t) { return a + t.lng; }, 0) / owned.length;
-          closePanel();
-          map.flyTo([lat, lng], Math.max(map.getZoom(), 17), { duration: .7 });
-          setTimeout(function () { toast(nick + ' 님의 땅 ' + owned.length + '칸으로 이동했어요'); }, 620);
-        });
-      });
-      return;
     }
 
     if (state.tab === 'feed') {
       const list = state.claims.slice(0, 30);
       const reports = reportCount();
-      panel.innerHTML =
-        '<div class="panel-head"><h2>최근 뺏고 뺏김</h2><span>' +
+      return '<div class="panel-head"><h2>최근 뺏고 뺏김</h2><span>' +
         (list.length ? list.length + '건' + (reports ? ' · 신고 ' + reports + '건 가림' : '') : '') +
         '</span></div>' +
         (list.length ? '<ul class="feed-list">' + list.map(function (c, i) {
@@ -881,7 +866,36 @@
             '</li>';
         }).join('') + '</ul>'
           : '<div class="empty-state"><span>🍃</span>아직 기록이 없어요.<br>첫 땅을 차지해보세요.</div>');
+    }
 
+    return '';
+  }
+
+  function renderPanel() {
+    const panel = $('#dockPanel');
+    const html = panelHtml();
+    // 같은 내용이면 다시 그리지 않는다 — 8초 폴링이 탭·스크롤·'신고' 확인 대기를 끊지 않게
+    if (panel.__jubggingHtml === html) return;
+    panel.__jubggingHtml = html;
+    panel.innerHTML = html;
+
+    if (state.tab === 'rank') {
+      $$('.rank-row', panel).forEach(function (row) {
+        row.addEventListener('click', function () {
+          const nick = row.getAttribute('data-nick');
+          const owned = Array.from(state.turfs.values()).filter(function (t) { return t.owner === nick; });
+          if (!owned.length) return;
+          const lat = owned.reduce(function (a, t) { return a + t.lat; }, 0) / owned.length;
+          const lng = owned.reduce(function (a, t) { return a + t.lng; }, 0) / owned.length;
+          closePanel();
+          map.flyTo([lat, lng], Math.max(map.getZoom(), 17), { duration: .7 });
+          setTimeout(function () { toast(nick + ' 님의 땅 ' + owned.length + '칸으로 이동했어요'); }, 620);
+        });
+      });
+      return;
+    }
+
+    if (state.tab === 'feed') {
       // 신고 · 보기 토글은 다시 그릴 때마다 붙는다
       $$('.report-btn', panel).forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -901,9 +915,7 @@
           renderPanel();
         });
       });
-      return;
     }
-    panel.innerHTML = '';
   }
 
   function setTab(tab) {
@@ -1064,6 +1076,10 @@
     clearInterval(cdTimer);
     cdTimer = setInterval(function () {
       if (document.hidden) return;
+      if (state.armedReport.id && Date.now() >= state.armedReport.until) {
+        state.armedReport = { id: '', until: 0 };
+        renderPanel(); // 신고 확인 대기가 지나면 문구를 원래대로
+      }
       if (!$('#cellSheet').hidden) updateCooldownUI();
       if (!$('#claimModal').hidden && !claimSaving) updateSubmitState();
     }, 1000);
