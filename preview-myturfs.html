@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1612">
+<title>내 땅 목록 미리보기 · 줍깅 땅따먹기</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { background: #07110E; }
+  .pv-bg { position: fixed; inset: 0; background: radial-gradient(120% 60% at 50% 0%, rgba(31,232,166,.10), transparent 60%), #07110E; }
+  .pv-tag { position: fixed; top: 12px; left: 12px; z-index: 5; font-size: 11px; color: #86A398; }
+</style>
+</head>
+<body class="dock-open">
+<div class="pv-bg" aria-hidden="true"></div>
+<p class="pv-tag">임시 미리보기 · 내 땅 목록 카드 확인용</p>
+
+<section class="dock" aria-label="내 현황과 랭킹">
+  <div class="dock-grip" aria-hidden="true"></div>
+  <div class="dock-top">
+    <button class="dock-stat dock-stat-mine" type="button" aria-label="내 땅 목록 보기">
+      <span class="dock-label">내 땅 <i class="dock-chev" aria-hidden="true">›</i></span>
+      <p><strong>3</strong><span class="unit">칸</span></p>
+    </button>
+    <div class="dock-divider" aria-hidden="true"></div>
+    <div class="dock-stat">
+      <span class="dock-label">순위</span>
+      <p><strong>4</strong><span class="unit">위</span></p>
+    </div>
+    <button class="cta-mini" type="button"><span aria-hidden="true">📷</span> 줍깅 인증</button>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="보기 전환">
+    <button class="tab" data-tab="map" role="tab" aria-selected="false" type="button">지도</button>
+    <button class="tab is-on" data-tab="mine" role="tab" aria-selected="true" type="button">내 땅</button>
+    <button class="tab" data-tab="rank" role="tab" aria-selected="false" type="button">랭킹</button>
+    <button class="tab" data-tab="feed" role="tab" aria-selected="false" type="button">피드</button>
+  </nav>
+
+  <div class="dock-panel">
+    <div class="panel-head"><h2>내 땅</h2><span>총 3칸</span></div>
+    <p class="panel-sum">🛡️ 지금 방어 가능 1칸 · ⏳ 방어 대기 2칸</p>
+    <ul class="turf-list">
+      <li class="turf-card" data-key="2:1" role="button" tabindex="0" aria-label="공원 입구 담배꽁초 20개 · 지도에서 보기">
+        <img class="turf-thumb" src="assets/sample-photo.jpg" alt="" loading="lazy">
+        <div class="turf-main">
+          <p class="turf-line">“공원 입구 담배꽁초 20개”</p>
+          <p class="turf-sub"><span class="turf-ago">12분 전 점령</span><span class="turf-def">방어 2회</span></p>
+          <span class="turf-cd">⏳ 17분 42초 뒤 방어 가능</span>
+        </div>
+        <button class="turf-go" type="button" data-key="2:1">지도에서 보기</button>
+      </li>
+      <li class="turf-card" data-key="2:3" role="button" tabindex="0" aria-label="골목 캔 5개 · 지도에서 보기">
+        <span class="turf-thumb is-empty" aria-hidden="true">📍</span>
+        <div class="turf-main">
+          <p class="turf-line">“골목 캔 5개”</p>
+          <p class="turf-sub"><span class="turf-ago">2시간 전 점령</span><span class="turf-def">방어 1회</span></p>
+          <span class="turf-cd is-ready">🛡️ 지금 방어 가능</span>
+        </div>
+        <button class="turf-go" type="button" data-key="2:3">지도에서 보기</button>
+      </li>
+      <li class="turf-card" data-key="2:2" role="button" tabindex="0" aria-label="37.2657°N 127.0001°E · 지도에서 보기">
+        <span class="turf-thumb is-empty" aria-hidden="true">📍</span>
+        <div class="turf-main">
+          <p class="turf-line is-dim">37.2657°N  127.0001°E</p>
+          <p class="turf-sub"><span class="turf-ago">3일 전 점령</span></p>
+          <span class="turf-cd is-ready">🛡️ 지금 방어 가능</span>
+        </div>
+        <button class="turf-go" type="button" data-key="2:2">지도에서 보기</button>
+      </li>
+    </ul>
+  </div>
+</section>
+</body>
+</html>

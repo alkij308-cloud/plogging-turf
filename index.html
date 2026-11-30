@@ -89,10 +89,10 @@
 <section class="dock" id="dock" aria-label="내 현황과 랭킹">
   <div class="dock-grip" aria-hidden="true"></div>
   <div class="dock-top">
-    <div class="dock-stat">
-      <span class="dock-label">내 땅</span>
+    <button class="dock-stat dock-stat-mine" id="myTurfsOpen" type="button" aria-label="내 땅 목록 보기" title="내 땅 목록">
+      <span class="dock-label">내 땅 <i class="dock-chev" aria-hidden="true">›</i></span>
       <p><strong id="myCount">0</strong><span class="unit">칸</span></p>
-    </div>
+    </button>
     <div class="dock-divider" aria-hidden="true"></div>
     <div class="dock-stat">
       <span class="dock-label">순위</span>
@@ -105,6 +105,7 @@
 
   <nav class="tabs" role="tablist" aria-label="보기 전환">
     <button class="tab is-on" data-tab="map" role="tab" aria-selected="true" type="button">지도</button>
+    <button class="tab" data-tab="mine" role="tab" aria-selected="false" type="button">내 땅</button>
     <button class="tab" data-tab="rank" role="tab" aria-selected="false" type="button">랭킹</button>
     <button class="tab" data-tab="feed" role="tab" aria-selected="false" type="button">피드</button>
   </nav>

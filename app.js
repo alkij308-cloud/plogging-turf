@@ -806,6 +806,123 @@
     updateAuthUI();
   }
 
+  /* ─────────── 내 땅 목록 (하단 '내 땅' 탭) ─────────── */
+  // 내 땅을 최근 인증(점령·방어) 순으로 모은다. 같은 시각이면 칸 키 순으로 고정한다.
+  function myTurfsNow() {
+    if (!state.nick) return [];
+    const rows = [];
+    state.turfs.forEach(function (t) { if (isMine(t)) rows.push(t); });
+    rows.sort(function (a, b) {
+      const d = msOf(b.claimedAt) - msOf(a.claimedAt);
+      return d || String(a.key).localeCompare(String(b.key));
+    });
+    return rows;
+  }
+
+  // 내 땅 재방어 쿨타임 — 바텀시트의 cellCooldown과 같은 30분 규칙을 쓴다
+  function myDefendCd(t, nowMs) {
+    const now = nowMs || Date.now();
+    const at = msOf(t && t.claimedAt);
+    const remainMs = at ? Math.max(0, DEFEND_MS - (now - at)) : 0;
+    return { remainMs: remainMs, ready: remainMs <= 0, limitMs: DEFEND_MS, claimedAt: at };
+  }
+
+  function myDefendCdText(t, nowMs) {
+    const cd = myDefendCd(t, nowMs);
+    return cd.ready ? '🛡️ 지금 방어 가능' : '⏳ ' + cdText(cd.remainMs) + ' 뒤 방어 가능';
+  }
+
+  // 목록 카드는 시간이 흐르면 문구가 저절로 바뀌어야 해서, 시간 값은 data 속성에
+  // 두고 글자는 updateMyTurfPanelTexts()가 채운다(패널을 통째로 다시 그리지 않는다).
+  function myTurfCardHtml(t) {
+    const cell = cellFromKey(t.key);
+    const defends = Math.max(0, (t.count || 1) - 1);
+    return '<li class="turf-card" data-key="' + esc(t.key) + '" role="button" tabindex="0"' +
+      ' aria-label="' + esc((t.memo || coordText(cell)) + ' · 지도에서 보기') + '">' +
+      (t.photo
+        ? '<img class="turf-thumb" src="' + esc(t.photo) + '" alt="" loading="lazy">'
+        : '<span class="turf-thumb is-empty" aria-hidden="true">📍</span>') +
+      '<div class="turf-main">' +
+        (t.memo
+          ? '<p class="turf-line">“' + esc(t.memo) + '”</p>'
+          : '<p class="turf-line is-dim">' + coordText(cell) + '</p>') +
+        '<p class="turf-sub"><span class="turf-ago" data-ago="' + esc(t.claimedAt) + '"></span>' +
+          (defends ? '<span class="turf-def">방어 ' + defends + '회</span>' : '') + '</p>' +
+        '<span class="turf-cd" data-cd-at="' + esc(t.claimedAt) + '"></span>' +
+      '</div>' +
+      '<button class="turf-go" type="button" data-key="' + esc(t.key) + '">지도에서 보기</button>' +
+      '</li>';
+  }
+
+  function myTurfPanelHtml() {
+    const head = function (count) {
+      return '<div class="panel-head"><h2>내 땅</h2><span>총 ' + count + '칸</span></div>';
+    };
+
+    // 아직 닉네임이 없으면(로그인 전·로컬 모드) 이름부터 만들게 안내한다
+    if (!state.nick) {
+      return head(0) +
+        '<div class="empty-state"><span>🏷️</span>아직 이름이 없어요.<br>' +
+        (AUTH ? 'Google로 로그인하면 내 땅이 여기에 모여요.' : '닉네임을 정하면 내 땅이 여기에 모여요.') +
+        '</div>' +
+        '<div class="empty-actions"><button class="btn-primary btn-compact" id="myTurfsLogin" type="button">' +
+        (AUTH ? 'Google로 로그인' : '닉네임 정하기') + '</button></div>';
+    }
+
+    const rows = myTurfsNow();
+    if (!rows.length) {
+      return head(0) +
+        '<div class="empty-state"><span>🍃</span>아직 내 땅이 없어요.<br>' + MAX_DIST +
+        'm 안의 빈 땅을 눌러 첫 줍깅을 인증해 보세요!</div>' +
+        '<div class="empty-actions"><button class="btn-link empty-locate" id="myTurfsLocate" type="button">' +
+        '내 위치로 가기</button></div>';
+    }
+
+    return head(rows.length) +
+      '<p class="panel-sum" id="myTurfSum"></p>' +
+      '<ul class="turf-list">' + rows.map(myTurfCardHtml).join('') + '</ul>';
+  }
+
+  // 카드의 경과 시간·방어 쿨타임·요약 줄만 1초마다 고쳐 쓴다(스크롤·탭 상태 유지)
+  function updateMyTurfPanelTexts() {
+    const panel = $('#dockPanel');
+    if (!panel || !panel.querySelectorAll) return;
+    const now = Date.now();
+    let ready = 0;
+    let waiting = 0;
+    $$('[data-cd-at]', panel).forEach(function (el) {
+      const at = msOf(el.getAttribute('data-cd-at'));
+      const remainMs = at ? Math.max(0, DEFEND_MS - (now - at)) : 0;
+      const cdReady = remainMs <= 0;
+      if (cdReady) ready++; else waiting++;
+      const text = cdReady ? '🛡️ 지금 방어 가능' : '⏳ ' + cdText(remainMs) + ' 뒤 방어 가능';
+      if (el.textContent !== text) el.textContent = text;
+      if (el.classList && el.classList.toggle) el.classList.toggle('is-ready', cdReady);
+    });
+    $$('[data-ago]', panel).forEach(function (el) {
+      const text = timeAgo(el.getAttribute('data-ago')) + ' 점령';
+      if (el.textContent !== text) el.textContent = text;
+    });
+    const sum = $('#myTurfSum');
+    if (sum) {
+      const text = (ready ? '🛡️ 지금 방어 가능 ' + ready + '칸' : '') +
+        (ready && waiting ? ' · ' : '') +
+        (waiting ? '⏳ 방어 대기 ' + waiting + '칸' : '');
+      if (sum.textContent !== text) sum.textContent = text;
+    }
+  }
+
+  // 목록 → 지도: 패널을 닫고 그 칸으로 날아간 뒤 상세 시트를 바로 연다
+  function openTurfOnMap(key) {
+    if (!key) return;
+    const cell = cellFromKey(key);
+    closePanel();
+    state.selectedKey = key;
+    renderSelection();
+    if (map) map.flyTo([cell.lat, cell.lng], Math.max(map.getZoom(), 17), { duration: .55 });
+    openCell(key, { keepView: true });
+  }
+
   /* ─────────── 랭킹 / 피드 패널 ─────────── */
   function medal(i) {
     return ['🥇', '🥈', '🥉'][i] || (i + 1);
@@ -813,6 +930,8 @@
 
   // 패널 HTML만 만든다(그리기는 renderPanel이 한 번에)
   function panelHtml() {
+    if (state.tab === 'mine') return myTurfPanelHtml();
+
     if (state.tab === 'rank') {
       const s = myStats();
       const max = Math.max(1, s.rows.length ? s.rows[0].tiles : 1);
@@ -879,6 +998,42 @@
     panel.__jubggingHtml = html;
     panel.innerHTML = html;
 
+    if (state.tab === 'mine') {
+      updateMyTurfPanelTexts();
+      // 카드 전체와 '지도에서 보기' 버튼 모두 같은 곳으로 간다
+      $$('.turf-card', panel).forEach(function (card) {
+        const key = card.getAttribute('data-key');
+        card.addEventListener('click', function () { openTurfOnMap(key); });
+        card.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            if (e.preventDefault) e.preventDefault();
+            openTurfOnMap(key);
+          }
+        });
+      });
+      $$('.turf-go', panel).forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          if (e && e.stopPropagation) e.stopPropagation();
+          openTurfOnMap(btn.getAttribute('data-key'));
+        });
+      });
+      const locateBtn = $('#myTurfsLocate', panel);
+      if (locateBtn) {
+        locateBtn.addEventListener('click', function () {
+          closePanel();
+          locate(true);
+        });
+      }
+      const loginBtn = $('#myTurfsLogin', panel);
+      if (loginBtn) {
+        loginBtn.addEventListener('click', function () {
+          if (AUTH && !state.user) requireLogin('내 땅 목록을 보려면 Google 로그인이 필요해요.');
+          else openNick();
+        });
+      }
+      return;
+    }
+
     if (state.tab === 'rank') {
       $$('.rank-row', panel).forEach(function (row) {
         row.addEventListener('click', function () {
@@ -925,7 +1080,7 @@
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    const open = tab === 'rank' || tab === 'feed';
+    const open = tab === 'rank' || tab === 'feed' || tab === 'mine';
     document.body.classList.toggle('dock-open', open);
     $('#dockPanel').hidden = !open;
     renderPanel();
@@ -943,7 +1098,8 @@
     openCell(key);
   }
 
-  function openCell(key) {
+  function openCell(key, opts) {
+    const keepView = Boolean(opts && opts.keepView);
     const cell = cellFromKey(key);
     const t = state.turfs.get(key);
     const box = $('#cellSheetBody');
@@ -1018,7 +1174,7 @@
     }
 
     showSheet();
-    if (!map.getBounds().contains([cell.lat, cell.lng])) {
+    if (!keepView && !map.getBounds().contains([cell.lat, cell.lng])) {
       map.panTo([cell.lat, cell.lng], { animate: true, duration: .4 });
     }
   }
@@ -1081,6 +1237,7 @@
         renderPanel(); // 신고 확인 대기가 지나면 문구를 원래대로
       }
       if (!$('#cellSheet').hidden) updateCooldownUI();
+      if (state.tab === 'mine') updateMyTurfPanelTexts();
       if (!$('#claimModal').hidden && !claimSaving) updateSubmitState();
     }, 1000);
   }
@@ -1971,6 +2128,11 @@
 
     $$('.tab').forEach(function (btn) {
       btn.addEventListener('click', function () { setTab(btn.getAttribute('data-tab')); });
+    });
+
+    // 하단 '내 땅 N칸'을 눌러도 내 땅 목록 탭이 열린다
+    $('#myTurfsOpen').addEventListener('click', function () {
+      setTab(state.tab === 'mine' ? 'map' : 'mine');
     });
 
     $('#quickClaim').addEventListener('click', async function () {

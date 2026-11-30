@@ -471,6 +471,26 @@ body.dock-open .fab { opacity: 0; pointer-events: none; }
   gap: 14px;
 }
 .dock-stat { min-width: 52px; }
+/* 내 땅 스탯은 눌러서 목록을 여는 버튼이다 */
+.dock-stat-mine {
+  display: block;
+  padding: 4px 6px 4px 0;
+  text-align: left;
+  border-radius: 10px;
+  transition: background .18s, transform .12s;
+}
+.dock-stat-mine:active { transform: translateY(1px); }
+.dock-stat-mine:focus-visible { outline: 2px solid rgba(31, 232, 166, .55); outline-offset: 2px; }
+.dock-chev {
+  display: inline-block;
+  margin-left: 1px;
+  font-style: normal;
+  font-weight: 800;
+  color: var(--mint);
+  opacity: .8;
+  transform: translateY(-.5px);
+}
+.dock-stat-mine:hover .dock-label { color: var(--mint-bright); }
 .dock-label {
   display: block;
   font-size: 10.5px;
@@ -702,6 +722,119 @@ body.dock-open .dock-hint { display: none; }
   line-height: 1.6;
 }
 .empty-state span { display: block; font-size: 22px; margin-bottom: 6px; }
+.empty-actions { display: flex; justify-content: center; padding: 0 10px 4px; }
+.empty-actions .btn-primary.btn-compact {
+  width: auto;
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+.empty-actions .btn-link { width: auto; margin: 0; padding: 9px 16px; color: var(--mint); }
+
+/* ─────────── 내 땅 목록 ─────────── */
+.panel-sum {
+  margin: -2px 2px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: -.2px;
+}
+.turf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.turf-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(31, 232, 166, .14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+  cursor: pointer;
+  transition: background .18s, border-color .18s, transform .12s;
+}
+.turf-card:hover { background: rgba(31, 232, 166, .07); }
+.turf-card:active { transform: scale(.995); }
+.turf-card:focus-visible { outline: 2px solid rgba(31, 232, 166, .5); outline-offset: 1px; }
+.turf-thumb {
+  width: 46px; height: 46px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex: none;
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .08);
+}
+.turf-thumb.is-empty {
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  background: rgba(31, 232, 166, .08);
+  border-color: rgba(31, 232, 166, .16);
+}
+img.turf-thumb { box-shadow: 0 0 0 1px rgba(31, 232, 166, .18), 0 4px 14px rgba(0, 0, 0, .35); }
+.turf-main { flex: 1; min-width: 0; }
+.turf-line {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -.3px;
+  color: #EAFFF7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turf-line.is-dim {
+  color: #9DBBAE;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.turf-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #7E9C90;
+  letter-spacing: -.2px;
+}
+.turf-def {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(31, 232, 166, .14);
+  color: var(--mint-bright);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: -.1px;
+}
+.turf-cd {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #89A79B;
+  letter-spacing: -.2px;
+}
+.turf-cd.is-ready { color: var(--mint-bright); text-shadow: 0 0 10px rgba(31, 232, 166, .35); }
+.turf-go {
+  flex: none;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(31, 232, 166, .12);
+  border: 1px solid rgba(31, 232, 166, .26);
+  color: var(--mint-bright);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: -.2px;
+  white-space: nowrap;
+}
+.turf-go:active { transform: translateY(1px); }
 
 /* ─────────── 바텀시트 ─────────── */
 .scrim {

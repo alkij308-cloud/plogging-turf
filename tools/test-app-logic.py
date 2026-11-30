@@ -44,6 +44,14 @@ HOOK = """
     isArmed: isArmed,
     reportArmId: reportArmId,
     renderPanel: renderPanel,
+    setTab: setTab,
+    myTurfsNow: myTurfsNow,
+    myDefendCd: myDefendCd,
+    myDefendCdText: myDefendCdText,
+    myTurfCardHtml: myTurfCardHtml,
+    myTurfPanelHtml: myTurfPanelHtml,
+    updateMyTurfPanelTexts: updateMyTurfPanelTexts,
+    openTurfOnMap: openTurfOnMap,
     openClaim: openClaim,
     captureFrame: captureFrame,
     retakePhoto: retakePhoto,
@@ -399,6 +407,88 @@ globalThis.__testPromise = (async function () {
   check('쿨타임 칸은 카메라 안 열림', cam.asked === askedBefore && el('#claimModal').hidden === true,
     'asked=' + cam.asked + ' modalHidden=' + el('#claimModal').hidden);
 
+  /* ───── 내 땅 목록 탭 ───── */
+  T.state.nick = '나';
+  T.state.user = { id: 'u1' };
+  T.state.tab = 'map';
+  var nowMs = Date.now();
+  function ago2(ms) { return new Date(nowMs - ms).toISOString(); }
+  T.state.turfs = new Map([
+    ['2:1', { key: '2:1', lat: 0.0025, lng: 0.0015, owner: '나', claimedAt: ago2(5 * 60000),
+      photo: 'data:image/jpeg;base64,X', memo: '공원 입구 담배꽁초 20개', count: 3 }],
+    ['2:2', { key: '2:2', lat: 0.0025, lng: 0.0025, owner: '나', claimedAt: ago2(3 * 24 * 60 * 60000),
+      photo: '', memo: '', count: 1 }],
+    ['2:3', { key: '2:3', lat: 0.0025, lng: 0.0035, owner: '나', claimedAt: ago2(40 * 60000),
+      photo: '', memo: '골목 캔 5개', count: 2 }],
+    ['2:4', { key: '2:4', lat: 0.0025, lng: 0.0045, owner: '남', claimedAt: ago2(60000),
+      photo: '', memo: '', count: 1 }]
+  ]);
+
+  var mineRows = T.myTurfsNow();
+  check('내 땅만 추출(남의 땅 제외)', mineRows.length === 3, mineRows.length + '칸');
+  check('최근 인증 순 정렬', mineRows.map(function (t) { return t.key; }).join(',') === '2:1,2:3,2:2',
+    mineRows.map(function (t) { return t.key; }).join(','));
+  var savedNick = T.state.nick;
+  T.state.nick = '';
+  var noneRows = T.myTurfsNow().length;
+  T.state.nick = savedNick;
+  check('닉네임이 없으면 내 땅 0칸', noneRows === 0, noneRows + '칸');
+
+  var cdFresh = T.myDefendCd(T.state.turfs.get('2:1'));
+  check('내 땅 5분 전 → 방어 대기 약 25분',
+    cdFresh.ready === false && Math.abs(cdFresh.remainMs - 25 * 60000) <= 2000, JSON.stringify(cdFresh));
+  var cdOld = T.myDefendCd(T.state.turfs.get('2:3'));
+  check('내 땅 40분 전 → 지금 방어 가능', cdOld.ready === true && cdOld.remainMs === 0, JSON.stringify(cdOld));
+  check('방어 가능 문구', T.myDefendCdText(T.state.turfs.get('2:3')) === '🛡️ 지금 방어 가능',
+    T.myDefendCdText(T.state.turfs.get('2:3')));
+  check('방어 대기 문구', T.myDefendCdText(T.state.turfs.get('2:1')).indexOf('⏳ ') === 0 &&
+    T.myDefendCdText(T.state.turfs.get('2:1')).indexOf('뒤 방어 가능') > 0,
+    T.myDefendCdText(T.state.turfs.get('2:1')));
+
+  var card1 = T.myTurfCardHtml(T.state.turfs.get('2:1'));
+  check('카드에 인증 사진 썸네일', card1.indexOf('turf-thumb" src="data:image/jpeg') > 0, card1.slice(0, 60));
+  check('카드에 한줄 메모', card1.indexOf('공원 입구 담배꽁초 20개') > 0);
+  check('카드에 방어 2회 배지', card1.indexOf('방어 2회') > 0, card1);
+  check('카드에 지도에서 보기', card1.indexOf('지도에서 보기') > 0);
+  check('카드에 칸 키', card1.indexOf('data-key="2:1"') > 0);
+  check('카드 시간 값은 data 속성', card1.indexOf('data-ago=') > 0 && card1.indexOf('data-cd-at=') > 0);
+  var card2 = T.myTurfCardHtml(T.state.turfs.get('2:2'));
+  check('메모 없으면 좌표 표시', card2.indexOf('0.0025') > 0 && card2.indexOf('turf-line is-dim') > 0, card2);
+  check('사진 없으면 빈 썸네일', card2.indexOf('turf-thumb is-empty') > 0);
+  check('방어 기록 없으면 배지 없음', card2.indexOf('turf-def') < 0, card2);
+
+  var pHtml = T.myTurfPanelHtml();
+  check('헤더에 총 칸수', pHtml.indexOf('총 3칸') > 0, pHtml.slice(0, 80));
+  check('카드 3장', (pHtml.match(/class="turf-card"/g) || []).length === 3,
+    String((pHtml.match(/class="turf-card"/g) || []).length));
+  check('요약 줄 자리', pHtml.indexOf('id="myTurfSum"') > 0);
+  check('패널 HTML은 시간이 흘러도 그대로',
+    pHtml.indexOf('뒤 방어 가능') < 0 && pHtml.indexOf('분 전') < 0, pHtml.slice(0, 60));
+
+  T.setTab('mine');
+  check('내 땅 탭 열림', T.state.tab === 'mine', T.state.tab);
+  check('내 땅 탭이 패널을 연다', el('#dockPanel').hidden === false);
+  var panelHtmlNow = el('#dockPanel').innerHTML;
+  check('renderPanel이 카드 그리기', panelHtmlNow.indexOf('turf-card') > 0);
+  check('renderPanel 요약 줄', panelHtmlNow.indexOf('myTurfSum') > 0);
+
+  /* 빈 상태 · 닉네임 없는 상태 */
+  T.state.turfs = new Map([
+    ['2:4', { key: '2:4', lat: 0.0025, lng: 0.0045, owner: '남', claimedAt: ago2(60000), count: 1 }]
+  ]);
+  var emptyHtml = T.myTurfPanelHtml();
+  check('내 땅 0칸 안내', emptyHtml.indexOf('아직 내 땅이 없어요') > 0, emptyHtml);
+  check('빈 상태에 반경 안내', emptyHtml.indexOf('150m') > 0, emptyHtml);
+  check('빈 상태에 내 위치로 가기',
+    emptyHtml.indexOf('id="myTurfsLocate"') > 0 && emptyHtml.indexOf('내 위치로 가기') > 0);
+
+  T.state.nick = '';
+  var guestHtml = T.myTurfPanelHtml();
+  check('닉네임 없으면 설정 안내', guestHtml.indexOf('아직 이름이 없어요') > 0, guestHtml);
+  check('닉네임 없으면 로그인 유도',
+    guestHtml.indexOf('id="myTurfsLogin"') > 0 && guestHtml.indexOf('Google로 로그인') > 0, guestHtml);
+  T.state.nick = '나';
+
   globalThis.__done = true;
 })();
 """
@@ -421,6 +511,13 @@ def check_html():
     reopen = 'id="camReopen"' in html and "카메라 다시 열기" in html
     check("권한 거부 시 카메라 다시 열기 버튼", reopen)
     check("쿨타임 안내 요소", 'id="claimCd"' in html)
+    check("내 땅 탭 존재", 'data-tab="mine"' in html and '>내 땅</button>' in html)
+    check("4개 탭(지도·내 땅·랭킹·피드)",
+          html.count('role="tab"') == 4 and 'data-tab="map"' in html
+          and 'data-tab="rank"' in html and 'data-tab="feed"' in html,
+          str(html.count('role="tab"')))
+    check("하단 내 땅 스탯이 목록 버튼",
+          'id="myTurfsOpen"' in html and 'class="dock-stat dock-stat-mine"' in html)
     return out
 
 

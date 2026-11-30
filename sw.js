@@ -12,7 +12,7 @@
  *       POST·PATCH 같은 쓰기는 손대지 않는다.
  */
 
-const CACHE = 'jubgging-shell-v4'; // 2026-11-30: 신고 확인 대기 만료·패널 재렌더 최소화 반영
+const CACHE = 'jubgging-shell-v5'; // 2026-11-30: 하단 '내 땅' 목록 탭(내 땅 카드·방어 쿨타임 표시) 반영
 
 /* 설치 시 미리 담아둘 앱 셸 */
 const SHELL = [
