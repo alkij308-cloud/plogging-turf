@@ -472,6 +472,15 @@ globalThis.__testPromise = (async function () {
   check('renderPanel이 카드 그리기', panelHtmlNow.indexOf('turf-card') > 0);
   check('renderPanel 요약 줄', panelHtmlNow.indexOf('myTurfSum') > 0);
 
+  /* 카드 → 지도 이동 + 상세 시트 */
+  T.openTurfOnMap('2:1');
+  check('카드를 누르면 패널이 닫힌다', T.state.tab === 'map', T.state.tab);
+  check('카드 칸이 선택됨', T.state.selectedKey === '2:1', String(T.state.selectedKey));
+  check('카드를 누르면 상세 시트가 열린다', el('#cellSheet').hidden === false);
+  check('상세 시트에 내 땅 내용',
+    String(el('#cellSheetBody').innerHTML).indexOf('내가 지키는 땅') > 0,
+    String(el('#cellSheetBody').innerHTML).slice(0, 80));
+
   /* 빈 상태 · 닉네임 없는 상태 */
   T.state.turfs = new Map([
     ['2:4', { key: '2:4', lat: 0.0025, lng: 0.0045, owner: '남', claimedAt: ago2(60000), count: 1 }]
