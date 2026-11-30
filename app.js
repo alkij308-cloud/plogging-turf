@@ -1244,17 +1244,22 @@
 
   function showSheet() {
     const sheet = $('#cellSheet');
+    // 목록→지도처럼 닫기 직후 바로 다시 여는 경우, 남아 있던 숨김 예약을 취소한다
+    if (sheetHideTimer) { clearTimeout(sheetHideTimer); sheetHideTimer = null; }
     $('#sheetScrim').hidden = false;
     sheet.hidden = false;
     requestAnimationFrame(function () { sheet.classList.add('in'); });
   }
+
+  let sheetHideTimer = null;
 
   function closeSheet() {
     const sheet = $('#cellSheet');
     if (!sheet || sheet.hidden) return;
     sheet.classList.remove('in');
     $('#sheetScrim').hidden = true;
-    setTimeout(function () { sheet.hidden = true; }, 280);
+    if (sheetHideTimer) clearTimeout(sheetHideTimer);
+    sheetHideTimer = setTimeout(function () { sheetHideTimer = null; sheet.hidden = true; }, 280);
   }
 
   /* ─────────── 위치 · 점령 가능 반경 ─────────── */
